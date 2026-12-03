@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Lei Zhou
+#
+# Static-storage allowlist (coding standard CS-STATE-1).
+# Mutable objects with static storage duration that the program may have.
+# One line per symbol: <symbol> <file> <reason>
+rx_queue src/main.c receive message queue made by CAN_MSGQ_DEFINE: the CAN driver keeps a pointer to it, so it must be static; written by the driver in its interrupt, read by main, both through the k_msgq calls
+_k_fifo_buf_rx_queue src/main.c storage of rx_queue, made by the same CAN_MSGQ_DEFINE
