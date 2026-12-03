@@ -7,7 +7,8 @@
 # Targets:
 #   all        the program, build/cluster-gauge (warnings are errors)
 #   check      the coding-standard gate (docs/coding-standard.md, "Build and analysis")
-#   host-test  the drive-cycle test (T1) with the host compiler
+#   host-test  the drive-cycle test (T1) and the shared words' test, with the
+#              host compiler
 #   install    copy the program to $(DESTDIR)$(BINDIR) (default build/stage/system/bin)
 #   clean
 # Variables:
@@ -55,6 +56,7 @@ VERSION_STAMP := $(BUILD)/version.stamp
 HOST_CC     ?= cc
 HOST_CFLAGS := -std=c11 -O2 $(WARNINGS) -I$(COMMON)
 HOST_TEST   := $(BUILD)/host/drive_cycle_test
+WORDS_TEST  := $(BUILD)/host/words_test
 
 DESTDIR ?= $(BUILD)/stage
 BINDIR  ?= /system/bin
@@ -100,12 +102,19 @@ $(OBJ) $(BUILD):
 	mkdir -p $@
 
 # Drive cycle test (T1), built and run with the host compiler.
-host-test: $(HOST_TEST)
+host-test: $(HOST_TEST) $(WORDS_TEST)
 	./$(HOST_TEST)
+	./$(WORDS_TEST)
 
 $(HOST_TEST): src/drive_cycle.c src/drive_cycle.h $(COMMON)/telltale_layout.h
 	mkdir -p $(dir $@)
 	$(HOST_CC) $(HOST_CFLAGS) -DDRIVE_CYCLE_HOST_TEST -o $@ src/drive_cycle.c -lm
+
+# Pack and unpack of the words the programs share.
+$(WORDS_TEST): test/words_test.c $(COMMON)/telltale_layout.h $(COMMON)/vehicle_state.h \
+	       $(COMMON)/monitor_faults.h
+	mkdir -p $(dir $@)
+	$(HOST_CC) $(HOST_CFLAGS) -o $@ test/words_test.c
 
 install: $(BIN)
 	install -d $(DESTDIR)$(BINDIR)

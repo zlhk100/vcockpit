@@ -303,6 +303,16 @@ static void engine(struct renderer *r, struct vec2 c)
 	rect(r, (struct box){ c.x - 32.0f, c.y - 4.0f, 10.0f, 10.0f });	/* left side */
 }
 
+/* Brake warning: a circle with an exclamation mark between two brackets. */
+static void brake(struct renderer *r, struct vec2 c)
+{
+	ring(r, c, (struct arc){ 19.0f, 25.0f, 0.0f, 360.0f });
+	ring(r, c, (struct arc){ 31.0f, 37.0f, -50.0f, 50.0f });
+	ring(r, c, (struct arc){ 31.0f, 37.0f, 130.0f, 230.0f });
+	rect(r, (struct box){ c.x - 4.0f, c.y - 15.0f, 8.0f, 18.0f });
+	rect(r, (struct box){ c.x - 4.0f, c.y + 7.0f, 8.0f, 7.0f });
+}
+
 static void telltales(struct renderer *r, unsigned bits)
 {
 	size_t i;
@@ -323,6 +333,9 @@ static void telltales(struct renderer *r, unsigned bits)
 			break;
 		case TT_HIGH_BEAM:
 			high_beam(r, c);
+			break;
+		case TT_BRAKE:
+			brake(r, c);
 			break;
 		default:
 			engine(r, c);

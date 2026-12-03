@@ -8,12 +8,13 @@
  *    5-15 s  accelerate                0 -> 100 km/h
  *   15-25 s  cruise                    100 km/h
  *   25-32 s  left turn, left blinker   100 -> 60 km/h
- *   32-38 s  brake                     60 -> 20 km/h
+ *   32-38 s  slow                      60 -> 20 km/h
  *   38-45 s  right turn, right blinker 20 -> 40 km/h
  *   45-60 s  night, high beam to 57 s  40 -> 80 km/h (to 52 s), 80 km/h,
  *                                      80 -> 0 km/h (57-60 s)
  * Bulb check: every telltale on for the first 2 s after start. The seat
- * belt telltale stays on until 5 s. Blinkers toggle at 1.5 Hz while their
+ * belt telltale stays on until 5 s. The brake telltale is on for the idle
+ * segment of every loop (standing still, parking brake applied). Blinkers toggle at 1.5 Hz while their
  * segment is active. RPM follows speed within a gear band (cosmetic).
  *
  * Build with -DDRIVE_CYCLE_HOST_TEST and a host compiler for the host test
@@ -36,7 +37,7 @@ struct segment {
 };
 
 static const struct segment segments[] = {
-	{  0.0,  5.0,   0.0f,   0.0f, 0 },
+	{  0.0,  5.0,   0.0f,   0.0f, TT_BRAKE },
 	{  5.0, 15.0,   0.0f, 100.0f, 0 },
 	{ 15.0, 25.0, 100.0f, 100.0f, 0 },
 	{ 25.0, 32.0, 100.0f,  60.0f, TT_TURN_LEFT },
@@ -93,7 +94,7 @@ void drive_cycle_state(double t, struct gauge_state *s)
 			      0.0f, SPEED_MAX_KMH);
 	s->rpm = clampf(rpm_for_speed(s->speed_kmh), 0.0f, RPM_MAX);
 
-	s->telltales = seg->telltales & TT_HIGH_BEAM;
+	s->telltales = seg->telltales & (TT_HIGH_BEAM | TT_BRAKE);
 	if (seg->telltales & (TT_TURN_LEFT | TT_TURN_RIGHT)) {
 		double phase = fmod((tl - seg->t_start) * BLINK_HZ, 1.0);
 
@@ -168,25 +169,34 @@ static const struct expected points[] = {
 	/* Bulb check, seat belt, idle */
 	{  0.0,   0.0f,   0.0f, TT_ALL, 0 },
 	{  1.9,   0.0f,   0.0f, TT_ALL, 0 },
-	{  3.0,   0.0f,   0.0f, TT_SEATBELT,
+	{  2.5,   0.0f,   0.0f, TT_BRAKE, 0 },
+	{  4.99,  0.0f,   0.0f, TT_BRAKE, 0 },
+	{  5.0,   0.0f,   1.0f, 0, TT_ALL },
+	{  3.0,   0.0f,   0.0f, TT_SEATBELT | TT_BRAKE,
 	   TT_CHECK_ENGINE | TT_TURN_LEFT | TT_TURN_RIGHT | TT_HIGH_BEAM },
 	{  6.0,   0.0f,  20.0f, 0, TT_ALL },
 	/* Accelerate, cruise */
 	{ 10.0,  40.0f,  60.0f, 0, TT_ALL },
 	{ 20.0, 100.0f, 100.0f, 0, TT_ALL },
 	/* Left turn: blinker on in the first half period, off in the second */
-	{ 25.1,  60.0f, 100.0f, TT_TURN_LEFT, TT_TURN_RIGHT | TT_HIGH_BEAM },
+	{ 25.1,  60.0f, 100.0f, TT_TURN_LEFT, TT_TURN_RIGHT | TT_HIGH_BEAM | TT_BRAKE },
 	{ 25.5,  60.0f, 100.0f, 0, TT_TURN_LEFT | TT_TURN_RIGHT },
-	/* Brake */
+	{ 28.5,  60.0f, 100.0f, 0, TT_BRAKE },
+	/* Slow */
 	{ 35.0,  20.0f,  60.0f, 0, TT_ALL },
 	/* Right turn */
 	{ 38.1,  20.0f,  40.0f, TT_TURN_RIGHT, TT_TURN_LEFT },
+	{ 41.5,  20.0f,  40.0f, 0, TT_BRAKE },
 	/* Night: high beam */
+	{ 48.5,  40.0f,  80.0f, TT_HIGH_BEAM, TT_BRAKE },
 	{ 50.0,  40.0f,  80.0f, TT_HIGH_BEAM, TT_TURN_LEFT | TT_TURN_RIGHT },
+	{ 54.5,  80.0f,  80.0f, TT_HIGH_BEAM, TT_BRAKE },
 	{ 55.0,  80.0f,  80.0f, TT_HIGH_BEAM, 0 },
 	{ 58.5,   0.0f,  80.0f, 0, TT_ALL },
-	/* Second loop: no bulb check, no seat belt */
-	{ 61.0,   0.0f,   0.0f, 0, TT_ALL },
+	/* Second loop: no bulb check, no seat belt, brake as in the first */
+	{ 60.0,   0.0f,   0.0f, TT_BRAKE, 0 },
+	{ 61.0,   0.0f,   0.0f, TT_BRAKE, TT_ALL & ~TT_BRAKE },
+	{ 65.0,   0.0f,   1.0f, 0, TT_ALL },
 	{ 80.0, 100.0f, 100.0f, 0, TT_ALL },
 };
 

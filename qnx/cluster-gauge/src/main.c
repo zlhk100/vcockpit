@@ -174,7 +174,8 @@ static void usage(FILE *f, const char *argv0)
 		      "  --inject-telltale-fault NAME@S\n"
 		      "                draw telltale NAME inverted from S seconds on (S finite,\n"
 		      "                >= 0); the published state stays correct. NAME is one of\n"
-		      "                turn_left seatbelt high_beam check_engine turn_right\n");
+		      "                turn_left brake seatbelt high_beam check_engine\n"
+		      "                turn_right\n");
 #endif
 }
 
