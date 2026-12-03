@@ -15,8 +15,8 @@ The vECU (virtual ECU) plays a 60 second drive and repeats it. A host tool,
 that it receives from the cockpit.
 
 With the Kuksa CAN provider and Databroker, the [forwarder](forwarder/README.md) and the QNX
-[vehicle receiver](../qnx/vehicle-receiver/README.md), its signals drive the cluster. `vcockpit.sh` does not start
-them yet; their READMEs give the order to start them by hand.
+[vehicle receiver](../qnx/vehicle-receiver/README.md), its signals drive the cluster. [With the cockpit](#with-the-cockpit) starts all of them with one command;
+their READMEs give the order to start them by hand.
 
 | Path | Contents |
 |---|---|
@@ -165,6 +165,42 @@ it does not check who connects. Any program on the host can read or change
 every signal. This gap is accepted because the Databroker listens only on
 127.0.0.1, which other machines cannot reach. Keep `--address 127.0.0.1`:
 without it, the image listens on every network interface.
+
+## With the cockpit
+
+`runbooks/vcockpit.sh` starts the cockpit
+([quick start](../docs/running-the-proxy.md#quick-start)) and, with
+`VCOCKPIT_VECU=1`, this signal path as well. You need:
+
+- `vcan0`, created as in [Build and run](#build-and-run)
+- both Kuksa images, pulled once by the digests in [Kuksa](#kuksa); the script
+  never pulls them
+- the vECU, built as in [Build and run](#build-and-run)
+- Python 3.11 or later with `kuksa-client==0.6.0`, named with `VECU_PYTHON`
+- a QNX guest disk with the autostart
+  ([the QNX guest](../docs/qnx-guest.md#autostart-overlay))
+
+From the top directory of the repository:
+
+```sh
+VCOCKPIT_VECU=1 VECU_PYTHON=/path/to/python runbooks/vcockpit.sh start
+runbooks/vcockpit.sh vecu-stop
+runbooks/vcockpit.sh vecu-start
+runbooks/vcockpit.sh stop
+```
+
+`start` ends when the cluster shows valid vehicle signals. If something is
+missing, it stops with the reason. After a stop, the next start may wait up
+to 90 seconds for port 55555. `vecu-stop` stops only the vECU, so the cluster
+shows that its signals are lost; `vecu-start` starts it again.
+
+`VCOCKPIT_GAUGE=fault-injection` (with `VCOCKPIT_VECU=1`) uses the
+[fault-injection image](../docs/qnx-guest.md#fault-injection-image). Both the
+launcher's log and `status` name the gauge build.
+
+The run directory gets four more logs: `qemu-vecu.log` (the vECU's console),
+`forwarder.log`, and, when `stop` runs, `can-provider.log` and
+`databroker.log`. `runbooks/vcockpit.sh --help` lists every setting.
 
 ## What is not protected
 

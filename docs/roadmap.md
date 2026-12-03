@@ -31,7 +31,7 @@ Copyright (C) 2026 Lei Zhou
   content at boot from overlay disks
   ([running the proxy](running-the-proxy.md#quick-start)).
 - Instrument cluster on the QNX guest: `cluster-gauge` draws speed,
-  engine speed and five telltales with Screen and OpenGL ES 2 from a
+  engine speed and six telltales with Screen and OpenGL ES 2 from a
   built-in drive cycle, and starts at boot.
 - Telltale monitor: `telltale-monitor` reads back the QNX guest's display
   every 100 ms and reports a telltale that differs from what the gauge
@@ -39,8 +39,11 @@ Copyright (C) 2026 Lei Zhou
   ([architecture](architecture.md#instrument-cluster-and-telltale-monitor)).
 - Virtual chassis ECU: a Zephyr program in QEMU sends speed, turn lamps
   and brake status on a Linux virtual CAN bus, and `vecu-step` sets one
-  signal at a time ([vecu](../vecu/README.md)). It runs on its own;
-  nothing in the cockpit reads its signals yet.
+  signal at a time ([vecu](../vecu/README.md)). With
+  `VCOCKPIT_VECU=1`, `runbooks/vcockpit.sh` starts it with the Kuksa CAN provider and
+  Databroker and a forwarder, and its signals drive the QNX cluster through a
+  receiver in the guest; a stale or missing signal is shown as a defined
+  fail-safe state.
 
 ## Known issues
 
@@ -64,10 +67,6 @@ Copyright (C) 2026 Lei Zhou
 
 ## Later
 
-- **Vehicle signals into the cluster** (in progress). The virtual ECU's
-  CAN frames reach the QNX cluster through the Eclipse Kuksa CAN provider
-  and Databroker as VSS signals and a receiver process in the QNX guest;
-  a stale or missing signal is shown as a defined fail-safe state.
 - **Linux guest with several surfaces.** A guest with `max_outputs=3`,
   its own Weston pinning applications to outputs, the proxy forwarding
   three scanouts, and the host placing them as navigation, infotainment and

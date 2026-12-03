@@ -41,6 +41,10 @@ Each run keeps its logs in its own directory, by default under
 `~/.local/state/vcockpit/runs/`: one log per process, the launcher's
 log, the recorded process IDs and a status snapshot.
 
+With `VCOCKPIT_VECU=1`, `start` also starts a virtual ECU whose signals drive
+the QNX cluster; what it needs and its extra commands are in the
+[vECU README](../vecu/README.md#with-the-cockpit).
+
 The rest of this page is the same sequence done by hand.
 
 Start from a clean compositor container. IVI surface and layer state left

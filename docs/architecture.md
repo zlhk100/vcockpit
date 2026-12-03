@@ -102,8 +102,8 @@ background of its own: without an opaque surface underneath, output areas no gue
 
 ## Instrument cluster and telltale monitor
 
-The QNX guest runs two programs at boot. `cluster-gauge` draws a speedometer, a tachometer and five telltales (turn
-left, turn right, seat belt, high beam, check engine) with Screen and OpenGL ES 2, driven by a built-in 60-second
+The QNX guest starts its cluster programs at boot. `cluster-gauge` draws a speedometer, a tachometer and six telltales
+(turn left, turn right, seat belt, high beam, check engine, brake) with Screen and OpenGL ES 2, driven by a built-in 60-second
 drive cycle. Each frame it publishes the telltale state it commanded as one atomic word in a shared-memory object
 that only it can write.
 
