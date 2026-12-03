@@ -10,6 +10,8 @@ This standard applies to C code that vcockpit owns, starting with
 (QEMU, Weston, Mesa, the Linux kernel) follows that project's own
 conventions instead.
 
+Python host tools follow the [Python coding rules](coding-standard-python.md).
+
 The cluster gauge's telltale path is developed following practices used
 for ASIL-B software. vcockpit is not certified and makes no ISO 26262
 compliance claim: it runs on the non-commercial QNX SDP and on a display
