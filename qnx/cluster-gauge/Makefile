@@ -13,8 +13,8 @@
 #   clean
 # Variables:
 #   DEBUG=1            build with -O0 -g instead of -O2
-#   FAULT_INJECTION=1  add --inject-telltale-fault, for testing telltale-monitor
-#                      only; the version string ends in "+fault-injection".
+#   FAULT_INJECTION=1  add --inject-telltale-fault and --inject-on-trigger, for
+#                      testing telltale-monitor only; the version string ends in "+fault-injection".
 #                      The default build has no fault-injection code, and
 #                      "make check" fails if it finds any.
 
@@ -154,14 +154,15 @@ check:
 	if [ ! -f $(BIN) ]; then echo "fault injection: $(BIN) missing, not checked"; part=1; \
 	else \
 		inj=$$($(QNM) $(BIN) | grep -i inject); \
-		str=$$(grep -c -a -e '--inject-telltale-fault' $(BIN)); \
+		str=$$(grep -o -a -e '--inject-telltale-fault' -e '--inject-on-trigger' \
+			-e 'vcockpit-inject-fault' $(BIN) | sort -u | wc -l); \
 		if [ '$(FAULT_INJECTION)' = 1 ]; then \
-			if [ -n "$$inj" ] && [ "$$str" != 0 ]; then \
+			if [ -n "$$inj" ] && [ "$$str" -eq 3 ]; then \
 				echo "fault injection: present, as built with FAULT_INJECTION=1: $$(echo $$inj)"; \
-			else echo 'fault injection: FAULT_INJECTION=1 build has no injection code'; part=1; fi; \
+			else echo 'fault injection: FAULT_INJECTION=1 build lacks injection code'; part=1; fi; \
 		else \
-			if [ -z "$$inj" ] && [ "$$str" = 0 ]; then \
-				echo 'fault injection: no injection symbol or option in the default build'; \
+			if [ -z "$$inj" ] && [ "$$str" -eq 0 ]; then \
+				echo 'fault injection: no injection symbol, option or trigger file in the default build'; \
 			else echo "fault injection: FOUND in the default build: $$(echo $$inj) ($$str option strings)"; part=1; fi; \
 		fi; \
 	fi; \

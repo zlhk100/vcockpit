@@ -33,6 +33,8 @@
  * Fault injection (FAULT_INJECTION=1 builds only, absent from the default
  * build): --inject-telltale-fault <name>@<seconds> draws telltale <name>
  * inverted from that time on, while the published state stays correct.
+ * --inject-on-trigger does the same on demand: once per second it looks for
+ * the file INJECT_TRIGGER_FILE and reads a telltale name from it.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -103,6 +105,19 @@ struct fault_injection {
 
 enum source { SOURCE_DRIVE_CYCLE, SOURCE_VEHICLE, SOURCE_AUTO };
 
+#ifdef FAULT_INJECTION
+#define INJECT_TRIGGER_FILE "/tmp/vcockpit-inject-fault"
+#define INJECT_CHECK_S 1.0	/* look for the file this often */
+
+/* --inject-on-trigger: kept by the frame loop */
+struct inject_trigger {
+	int enabled;
+	int seen;			/* the file was there at the last check */
+	const struct telltale_def *tt;	/* drawn inverted; NULL: none */
+	double t_next;			/* next check, seconds since start */
+};
+#endif
+
 struct options {
 	enum source source;
 	double limit_s;		/* 0: run until stopped */
@@ -110,6 +125,7 @@ struct options {
 	int set_priority;	/* 1: --priority given */
 #ifdef FAULT_INJECTION
 	struct fault_injection fault;
+	int inject_on_trigger;		/* 1: --inject-on-trigger given */
 #endif
 };
 
@@ -204,7 +220,10 @@ static void usage(FILE *f, const char *argv0)
 		      "                draw telltale NAME inverted from S seconds on (S finite,\n"
 		      "                >= 0); the published state stays correct. NAME is one of\n"
 		      "                turn_left brake seatbelt high_beam check_engine\n"
-		      "                turn_right\n");
+		      "                turn_right\n"
+		      "  --inject-on-trigger\n"
+		      "                while the file " INJECT_TRIGGER_FILE " exists,\n"
+		      "                draw the telltale named in it inverted\n");
 #endif
 }
 
@@ -308,6 +327,7 @@ static enum args_result parse_args(int argc, char **argv, struct options *o)
 #ifdef FAULT_INJECTION
 	o->fault.tt = NULL;
 	o->fault.at_s = 0.0;
+	o->inject_on_trigger = 0;
 #endif
 	for (i = 1; i < argc; i++) {
 		if (strcmp(argv[i], "--help") == 0) {
@@ -330,6 +350,8 @@ static enum args_result parse_args(int argc, char **argv, struct options *o)
 		} else if (strcmp(argv[i], "--inject-telltale-fault") == 0 && i + 1 < argc) {
 			if (parse_fault(argv[++i], &o->fault) != 0)
 				return ARGS_BAD;
+		} else if (strcmp(argv[i], "--inject-on-trigger") == 0) {
+			o->inject_on_trigger = 1;
 #endif
 		} else {
 			return ARGS_BAD;
@@ -748,6 +770,56 @@ static int __attribute__((noinline)) fault_injection_apply(const struct fault_in
 }
 #endif
 
+#ifdef FAULT_INJECTION
+/* The telltale named by the n bytes of name (not terminated; trailing line
+ * ends and spaces are ignored), or NULL if there is none. */
+static const struct telltale_def *inject_lookup(const char *name, size_t n)
+{
+	size_t i;
+
+	while (n > 0u && (name[n - 1u] == '\n' || name[n - 1u] == '\r' || name[n - 1u] == ' '))
+		n--;
+	for (i = 0; i < TELLTALE_COUNT; i++) {
+		if (strlen(telltale_table[i].name) == n &&
+		    strncmp(telltale_table[i].name, name, n) == 0)
+			return &telltale_table[i];
+	}
+	return NULL;
+}
+
+/* Once per INJECT_CHECK_S: start when the file appears with content, stop
+ * when it is gone. An empty file counts as not there yet: the writer
+ * creates it before it writes. */
+static void inject_trigger_check(struct inject_trigger *it, double t)
+{
+	char buf[64];
+	ssize_t n;
+	int fd;
+
+	if (!it->enabled || t < it->t_next)
+		return;
+	it->t_next = t + INJECT_CHECK_S;
+	fd = open(INJECT_TRIGGER_FILE, O_RDONLY | O_NONBLOCK);
+	if (fd < 0) {
+		it->seen = 0;
+		it->tt = NULL;
+		return;
+	}
+	n = it->seen ? 0 : read(fd, buf, sizeof(buf));
+	/* read-only descriptor: nothing is lost if close fails */
+	(void)close(fd);
+	if (n <= 0)
+		return;
+	it->seen = 1;
+	it->tt = inject_lookup(buf, (size_t)n);
+	if (it->tt != NULL)
+		log_out("cluster-gauge: injecting fault %s t=%lu\n", it->tt->name,
+			(unsigned long)(t * 1000.0));
+	else
+		log_err("cluster-gauge: " INJECT_TRIGGER_FILE ": no such telltale, ignored\n");
+}
+#endif
+
 /* ---- vehicle signals ---- */
 
 static void vehicle_input_init(struct vehicle_input *vi)
@@ -945,6 +1017,7 @@ static enum stop_reason run(struct platform *p, struct renderer *r, struct publi
 	int buttons_prev = 0;
 #ifdef FAULT_INJECTION
 	int injecting = 0;
+	struct inject_trigger trig = { o->inject_on_trigger, 0, NULL, 0.0 };
 #endif
 
 	memset(&fr, 0, sizeof(fr));
@@ -997,6 +1070,9 @@ static enum stop_reason run(struct platform *p, struct renderer *r, struct publi
 			log_out("cluster-gauge: fault injection: drawing %s inverted from t=%.3f s\n",
 				o->fault.tt->name, t - t0);
 		}
+		inject_trigger_check(&trig, t - t0);
+		if (trig.tt != NULL)
+			st.telltales ^= trig.tt->bit;
 #endif
 		dropped = render_frame(r, &st);
 		if (dropped > 0)
@@ -1080,6 +1156,9 @@ int main(int argc, char **argv)
 	if (opt.fault.tt != NULL)
 		log_out("cluster-gauge: FAULT INJECTION BUILD: %s drawn inverted from %.3f s\n",
 			opt.fault.tt->name, opt.fault.at_s);
+	else if (opt.inject_on_trigger)
+		log_out("cluster-gauge: FAULT INJECTION BUILD: waiting for "
+			INJECT_TRIGGER_FILE "\n");
 	else
 		log_out("cluster-gauge: FAULT INJECTION BUILD: no fault requested\n");
 #endif
