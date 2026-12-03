@@ -1,0 +1,44 @@
+VERSION ""
+
+NS_ :
+
+BS_:
+
+BU_: VECU HOST
+
+BO_ 256 VECU_Speed: 8 VECU
+ SG_ VehicleSpeed : 0|16@1+ (0.01,0) [0|250] "km/h" HOST
+
+BO_ 272 VECU_Lamps: 8 VECU
+ SG_ TurnLampLeft : 0|1@1+ (1,0) [0|1] "" HOST
+ SG_ TurnLampRight : 1|1@1+ (1,0) [0|1] "" HOST
+
+BO_ 288 VECU_Brake: 8 VECU
+ SG_ ParkingBrakeEngaged : 0|1@1+ (1,0) [0|1] "" HOST
+ SG_ BrakeFluidLow : 1|1@1+ (1,0) [0|1] "" HOST
+
+BO_ 768 VECU_Step: 8 HOST
+ SG_ StepCmd : 0|8@1+ (1,0) [1|2] "" VECU
+ SG_ StepSignal : 8|8@1+ (1,0) [0|5] "" VECU
+ SG_ StepValue : 16|16@1+ (1,0) [0|25000] "" VECU
+ SG_ StepSeq : 32|8@1+ (1,0) [0|255] "" VECU
+
+BO_ 320 VECU_CockpitFault: 8 HOST
+ SG_ FaultMask : 0|16@1+ (1,0) [0|65535] "" VECU
+ SG_ MonitorSeq : 16|16@1+ (1,0) [0|65535] "" VECU
+ SG_ RelaySeq : 32|8@1+ (1,0) [0|255] "" VECU
+
+CM_ "vcockpit chassis CAN definition. Classic CAN, 11-bit identifiers. Unused bits are zero.
+SPDX-License-Identifier: GPL-2.0-or-later
+Copyright (C) 2026 Lei Zhou
+";
+CM_ BO_ 256 "Vehicle speed, every 100 ms.";
+CM_ BO_ 272 "Turn lamp outputs, every 100 ms and on any change.";
+CM_ BO_ 288 "Brake status, every 100 ms and on any change.";
+CM_ BO_ 768 "One step command from the host to the vECU.";
+CM_ BO_ 320 "Fault reported by the cockpit display monitor.";
+CM_ SG_ 272 TurnLampLeft "Lamp output: toggles at 1.5 Hz while indicating.";
+CM_ SG_ 768 StepValue "Speed in 0.01 km/h (0 to 25000), or 0 or 1 for the other signals.";
+CM_ SG_ 320 FaultMask "Bit i: telltale i. Bit 14: the gauge is not updating.";
+VAL_ 768 StepCmd 1 "set one signal" 2 "resume the scenario" ;
+VAL_ 768 StepSignal 1 "speed" 2 "turn left" 3 "turn right" 4 "parking brake" 5 "fluid low" ;
