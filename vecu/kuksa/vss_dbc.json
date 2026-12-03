@@ -1,0 +1,117 @@
+{
+  "Vehicle": {
+    "type": "branch",
+    "children": {
+      "Speed": {
+        "type": "sensor",
+        "datatype": "float",
+        "description": "",
+        "dbc2vss": {"signal": "VehicleSpeed", "interval_ms": 0, "on_change": false}
+      },
+      "Body": {
+        "type": "branch",
+        "children": {
+          "Lights": {
+            "type": "branch",
+            "children": {
+              "DirectionIndicator": {
+                "type": "branch",
+                "children": {
+                  "Left": {
+                    "type": "branch",
+                    "children": {
+                      "IsSignaling": {
+                        "type": "actuator",
+                        "datatype": "boolean",
+                        "description": "",
+                        "dbc2vss": {
+                          "signal": "TurnLampLeft",
+                          "interval_ms": 0,
+                          "on_change": false,
+                          "transform": {"mapping": [{"from": 0, "to": false}, {"from": 1, "to": true}]}
+                        }
+                      }
+                    }
+                  },
+                  "Right": {
+                    "type": "branch",
+                    "children": {
+                      "IsSignaling": {
+                        "type": "actuator",
+                        "datatype": "boolean",
+                        "description": "",
+                        "dbc2vss": {
+                          "signal": "TurnLampRight",
+                          "interval_ms": 0,
+                          "on_change": false,
+                          "transform": {"mapping": [{"from": 0, "to": false}, {"from": 1, "to": true}]}
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "Chassis": {
+        "type": "branch",
+        "children": {
+          "ParkingBrake": {
+            "type": "branch",
+            "children": {
+              "IsEngaged": {
+                "type": "actuator",
+                "datatype": "boolean",
+                "description": "",
+                "dbc2vss": {
+                  "signal": "ParkingBrakeEngaged",
+                  "interval_ms": 0,
+                  "on_change": false,
+                  "transform": {"mapping": [{"from": 0, "to": false}, {"from": 1, "to": true}]}
+                }
+              }
+            }
+          },
+          "Axle": {
+            "type": "branch",
+            "children": {
+              "Row1": {
+                "type": "branch",
+                "children": {
+                  "Wheel": {
+                    "type": "branch",
+                    "children": {
+                      "Left": {
+                        "type": "branch",
+                        "children": {
+                          "Brake": {
+                            "type": "branch",
+                            "children": {
+                              "IsFluidLevelLow": {
+                                "type": "sensor",
+                                "datatype": "boolean",
+                                "description": "",
+                                "dbc2vss": {
+                                  "signal": "BrakeFluidLow",
+                                  "interval_ms": 0,
+                                  "on_change": false,
+                                  "transform": {"mapping": [{"from": 0, "to": false}, {"from": 1, "to": true}]}
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
