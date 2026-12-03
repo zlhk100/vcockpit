@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Lei Zhou
+"""Send step commands to the virtual chassis ECU.
+
+  vecu-step set <signal> <value>   set one signal
+  vecu-step resume                 return to the scenario
+  vecu-step --scenario FILE        one step per line: <delay_s> <signal> <value>;
+                                   blank lines and lines starting with # are ignored
+
+Signals: speed (km/h, at most two decimals), turn_left, turn_right,
+parking_brake, fluid_low (0 or 1).
+Exit status: 0 sent, 1 send error, 2 usage or file error.
+"""
+
+import argparse
+import re
+import socket
+import struct
+import sys
+import time
+from collections.abc import Sequence
+from pathlib import Path
+from typing import NamedTuple
+
+CAN_ID_STEP = 0x300
+CMD_SET = 1
+CMD_RESUME = 2
+SPEED = "speed"
+SIGNALS = {SPEED: 1, "turn_left": 2, "turn_right": 3, "parking_brake": 4, "fluid_low": 5}
+SPEED_MAX = 25000  # 0.01 km/h
+DELAY_MAX_S = 86400.0
+
+SPEED_RE = re.compile(r"([0-9]{1,3})(?:\.([0-9]{1,2}))?")
+DELAY_RE = re.compile(r"[0-9]{1,5}(?:\.[0-9]{1,9})?")
+
+
+class Step(NamedTuple):
+    """One command: wait delay_s, then send. text is what the log shows."""
+
+    delay_s: float
+    cmd: int
+    signal: int
+    value: int
+    text: str
+
+
+class InputError(Exception):
+    """The command line or the scenario file is wrong."""
+
+
+def parse_value(signal: str, text: str) -> int:
+    """Return the value to put on the bus for a signal's command-line text."""
+    if signal == SPEED:
+        match = SPEED_RE.fullmatch(text)
+        if match is None:
+            raise InputError(f"speed must be km/h with at most two decimals, not {text!r}")
+        value = int(match[1]) * 100 + int((match[2] or "").ljust(2, "0"))
+        if value > SPEED_MAX:
+            raise InputError(f"speed must be 0 to 250 km/h, not {text!r}")
+        return value
+    if text not in ("0", "1"):
+        raise InputError(f"{signal} must be 0 or 1, not {text!r}")
+    return int(text)
+
+
+def parse_set(delay_s: float, signal: str, text: str) -> Step:
+    """Return the step that sets signal to the value in text."""
+    if signal not in SIGNALS:
+        raise InputError(f"unknown signal {signal!r}; one of: {', '.join(SIGNALS)}")
+    value = parse_value(signal, text)
+    return Step(delay_s, CMD_SET, SIGNALS[signal], value, f"set {signal}={text}")
+
+
+def parse_scenario(text: str) -> list[Step]:
+    """Return the steps of a scenario file; blank and # lines are ignored."""
+    steps = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        fields = line.split()
+        if not fields or fields[0].startswith("#"):
+            continue
+        try:
+            if len(fields) != 3:
+                raise InputError("expected <delay_s> <signal> <value>")
+            if DELAY_RE.fullmatch(fields[0]) is None or float(fields[0]) > DELAY_MAX_S:
+                raise InputError(f"delay must be 0 to {DELAY_MAX_S:.0f} s, not {fields[0]!r}")
+            steps.append(parse_set(float(fields[0]), fields[1], fields[2]))
+        except InputError as error:
+            raise InputError(f"line {number}: {error}") from error
+    if not steps:
+        raise InputError("no step in the file")
+    return steps
+
+
+def read_scenario(path: Path) -> list[Step]:
+    """Read and parse a scenario file."""
+    try:
+        return parse_scenario(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, InputError) as error:
+        raise InputError(f"{path}: {error}") from error
+
+
+def encode(step: Step, seq: int) -> bytes:
+    """Return the 8 data bytes of a step frame."""
+    return struct.pack("<BBHB3x", step.cmd, step.signal, step.value, seq)
+
+
+def send_all(steps: Sequence[Step], interface: str) -> None:
+    """Send the steps in order, logging each with its host time."""
+    with socket.socket(socket.AF_CAN, socket.SOCK_RAW, socket.CAN_RAW) as can:
+        can.bind((interface,))
+        for index, step in enumerate(steps, start=1):
+            time.sleep(step.delay_s)
+            seq = index & 0xFF
+            data = encode(step, seq)
+            t_ns = time.clock_gettime_ns(time.CLOCK_REALTIME)
+            can.send(struct.pack("=IB3x8s", CAN_ID_STEP, len(data), data))
+            print(f"vecu-step: seq={seq} {step.text} t_real_ns={t_ns}", flush=True)
+
+
+def parse_args(argv: Sequence[str]) -> tuple[list[Step], str]:
+    """Return the steps to send and the interface; usage errors exit with 2."""
+    parser = argparse.ArgumentParser(
+        prog="vecu-step", description="Send step commands to the virtual chassis ECU."
+    )
+    parser.add_argument("--interface", default="vcan0", help="CAN interface (default: vcan0)")
+    parser.add_argument("--scenario", type=Path, metavar="FILE", help="send the steps in FILE")
+    commands = parser.add_subparsers(dest="command")
+    set_parser = commands.add_parser("set", help="set one signal")
+    set_parser.add_argument("signal", choices=list(SIGNALS))
+    set_parser.add_argument("value")
+    commands.add_parser("resume", help="return to the scenario")
+    args = parser.parse_args(argv)
+
+    if (args.scenario is None) == (args.command is None):
+        parser.error("give one of: set, resume, --scenario FILE")
+    try:
+        if args.scenario is not None:
+            steps = read_scenario(args.scenario)
+        elif args.command == "set":
+            steps = [parse_set(0.0, args.signal, args.value)]
+        else:
+            steps = [Step(0.0, CMD_RESUME, 0, 0, "resume")]
+    except InputError as error:
+        parser.error(str(error))
+    return steps, str(args.interface)
+
+
+def main(argv: Sequence[str]) -> int:
+    """Run the tool; return its exit status."""
+    steps, interface = parse_args(argv)
+    try:
+        send_all(steps, interface)
+    except OSError as error:
+        print(f"vecu-step: {interface}: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
