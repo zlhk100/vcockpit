@@ -20,8 +20,8 @@ it.
 
 ## What it checks
 
-The five telltales of the gauge: left and right turn, seat belt, high
-beam, check engine. Where each one is on the screen, and what colours it
+The six telltales of the gauge: left and right turn, brake warning, seat
+belt, high beam, check engine. Where each one is on the screen, and what colours it
 has when on and when off, come from one header shared with the gauge,
 [`qnx/common/telltale_layout.h`](../common/telltale_layout.h).
 
@@ -32,7 +32,7 @@ Once per period (100 ms by default) the monitor:
    if the state has not changed for 500 ms, the gauge is not updating,
    and that is a fault
 2. captures the composed display, the same picture the host receives
-3. reads the colour at two or three points inside each telltale and
+3. reads the colour at two to five points inside each telltale and
    classifies it as lit (every point within 8 per channel of the on
    colour), dim (every point within 8 of the off colour), or unknown
    (anything else, including black or an empty screen)
@@ -44,6 +44,26 @@ If the commanded state changed while the display was being captured, the
 cycle is skipped rather than judged on a picture that may be one frame
 behind. A failed capture counts as unknown for every telltale, so a
 capture that keeps failing becomes a fault.
+
+If the gauge reports that its vehicle signals are lost, the monitor logs
+`vehicle signals lost`, and `vehicle signals restored` when they are back.
+That is not a fault: the gauge then commands its safe state, and the
+monitor checks that state like any other.
+
+## Published faults
+
+The monitor publishes the faults it has latched in the shared object
+`/vcockpit-monitor-faults`, on every fault and once per second. It holds
+one 64-bit word ([`monitor_faults.h`](../common/monitor_faults.h)):
+
+| Bits | Field |
+|---|---|
+| 63–32 | sequence number, +1 per publish |
+| 31–16 | 0 |
+| 15–0 | one bit per faulted telltale (`TT_*`); bit 14: gauge not updating |
+
+A commanded state that is itself invalid is logged as a fault but has no
+bit. The object is removed when the monitor exits.
 
 ## What it does on a fault
 
@@ -106,6 +126,7 @@ it as root: capturing the display needs a display-manager context.
 |---|---|
 | `--period-ms N` | Check every N ms, 50 to 1000 (default 100) |
 | `--priority N` | Run at `SCHED_RR` priority N; recommended above the gauge's |
+| `--log-checks` | Print one line per check (default off) |
 | `--help` | Print usage and exit |
 | `--version` | Print the version and exit |
 
@@ -116,7 +137,7 @@ status 1. SIGINT or SIGTERM stops it with status 0.
 Output:
 
 ```
-telltale-monitor 86181a8: display 1280x720, period 100 ms, SCHED_RR priority 10 (inherited), mlockall ok, reading /vcockpit-telltale-state
+telltale-monitor 86181a8: display 1280x720, period 100 ms, SCHED_RR priority 10 (inherited), mlockall ok, reading /vcockpit-telltale-state, publishing faults to /vcockpit-monitor-faults
 telltale-monitor: cycles 50, skipped 0, overruns 0, longest 42.2 ms, faults 0
 telltale-monitor: FAULT high_beam commanded=off displayed=lit t=20288
 telltale-monitor: fault state: checks stopped, overlay shown
@@ -129,6 +150,9 @@ telltale-monitor: stopped (SIGTERM): cycles 240, skipped 0, overruns 0, longest 
   displayed, and `t=`, the gauge's time since start in ms (modulo 65536)
   for the state that was checked. A gauge that stops updating gives
   `FAULT gauge not updating seq=<n> t=<ms>`.
+- With `--log-checks`, one line per check; `displayed=` lists the telltales
+  from left to right:
+  `telltale-monitor: check t=880 seq=55 commanded=0x003f displayed=lit,lit,lit,lit,lit,lit skipped=0`
 
 ## Tests
 
@@ -141,7 +165,8 @@ make -C qnx/telltale-monitor host-test
 It builds synthetic screens and checks: lit and dim telltales, the edges
 of the colour tolerance, that black and the background colour classify
 as unknown, that a blank screen faults every telltale, the three-cycle
-debounce and its reset, and the packing of the shared state.
+debounce and its reset, the signals-lost messages, and the packing of the
+shared state.
 
 In the guest:
 

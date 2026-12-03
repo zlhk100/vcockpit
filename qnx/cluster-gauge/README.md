@@ -10,8 +10,10 @@ OpenGL ES 2. Run in the QNX guest, it appears on the host through
 `automotive-dbus-proxy` as IVI surface 1000, like any other Screen
 application.
 
-It is a demonstration workload, not a vehicle function: it reads no
-vehicle bus or sensor input; its only input is the pause control below.
+It is a demonstration workload, not a vehicle function. By default it
+shows a scripted drive cycle; it can also show vehicle signals that another
+program in the guest puts in shared memory ([below](#vehicle-signals)). It
+opens no socket and reads no bus itself.
 It is developed following ASIL-B-oriented practices; it is not certified.
 
 It publishes the telltale state it commands, so that
@@ -25,14 +27,15 @@ At 1280x720, redrawn once per display refresh:
 - a 0–200 km/h dial with a filled arc, tick marks and a needle
 - the speed as three seven-segment digits
 - an RPM bar, 0–7000, with a red zone above 6000
-- five telltales: left and right turn, seat belt, high beam, check engine
-  (dimmed when off)
+- six telltales: left and right turn, brake warning, seat belt, high beam,
+  check engine (dimmed when off)
 
 The values come from a scripted drive cycle: a 60 s loop of idle,
-acceleration to 100 km/h, cruise, a left turn with the blinker, braking,
+acceleration to 100 km/h, cruise, a left turn with the blinker, slowing,
 a right turn, and a night segment with high beam. For the first 2 s after
 start every telltale is on (bulb check); the seat belt telltale stays on
-until 5 s. The same time since start always gives the same picture.
+until 5 s. The brake telltale is on for the first 5 s of every loop, while
+the car stands still. The same time since start always gives the same picture.
 
 All shapes are drawn from triangles in the program itself; there are no
 font or image files. Where each telltale is drawn and in which colours
@@ -72,15 +75,15 @@ The code follows the [C coding standard](../../docs/coding-standard.md).
 change. It runs:
 
 1. the QNX build with the standard's warning set, warnings as errors
-2. the host test of the drive cycle
+2. the host tests of the drive cycle, the vehicle map and the shared words
 3. the static-storage check: every writable symbol in the object files
    (`nm` types `b B d D`) must be listed in
    [`static-storage-allowlist.txt`](static-storage-allowlist.txt), and every
    entry must match a symbol; the forbidden-call checks (no
    `sigaction` or `signal()`, no `malloc`/`calloc`/`realloc`/`free`); and
    the fault-injection check: a default build must contain no
-   fault-injection symbol or option, a fault-injection build must contain
-   both
+   fault-injection symbol, option or trigger file name, a fault-injection
+   build must contain them
 4. `cppcheck` and `clang-tidy` (`cert-*`, `bugprone-*`); a tool that is not
    installed fails the gate
 
@@ -117,11 +120,50 @@ one atomic load, so a reader never sees half an update:
 |---|---|
 | 63–32 | sequence number, +1 per frame; 0 means nothing published yet |
 | 31–16 | time since start in ms, modulo 65536 |
-| 15–0 | telltale bits (`TT_*` in `telltale_layout.h`) |
+| 15–0 | telltale bits (`TT_*` in `telltale_layout.h`); bit 15: vehicle signals lost |
 
 The gauge only writes the word; the monitor maps it read-only. The layout
 and the functions that pack and unpack the word are in
 [`telltale_layout.h`](../common/telltale_layout.h).
+
+## Vehicle signals
+
+`--source` chooses what the gauge shows:
+
+| Value | Meaning |
+|---|---|
+| `drive-cycle` | the scripted drive cycle (default) |
+| `vehicle` | the signals in the shared object `/vcockpit-vehicle-state` |
+| `auto` | starts on the drive cycle and looks for that object every 100 ms; changes to `vehicle` if it appears within 10 s. The choice then holds for the run |
+
+The object holds one 64-bit word, written by the program that receives the
+vehicle signals and read by the gauge once per frame. Its layout is in
+[`vehicle_state.h`](../common/vehicle_state.h). In vehicle mode:
+
+- speed and needle follow the signal, up to 200 km/h. If the speed is not
+  valid, the needle is at 0 and the digits show `---`
+- a turn telltale follows its signal, and is off if the signal is not valid
+- the brake telltale is on if the parking brake is applied, if brake fluid
+  is low, or if either signal is not valid
+- seat belt, high beam and check engine stay off: no signal exists for them
+- every telltale is on for the first 2 s after start
+- pause is ignored, and each request is logged
+
+If the object is missing, or its sequence number has not changed for
+500 ms, the vehicle signals are lost: every signal counts as not valid.
+The gauge keeps looking for the object every 100 ms, so it recovers when
+the sender starts again. Log lines:
+
+```
+cluster-gauge: source vehicle (auto) t=2792
+cluster-gauge: source drive-cycle (auto, no vehicle state) t=10030
+cluster-gauge: vehicle signals valid t=0
+cluster-gauge: commanded 0x0020 t=29769
+cluster-gauge: vehicle signals lost t=29769
+```
+
+`t` is the time since start in ms. `commanded` gives the telltale bits each
+time they change.
 
 ## Fault-injection build
 
@@ -133,11 +175,25 @@ make -C qnx/cluster-gauge clean
 make -C qnx/cluster-gauge FAULT_INJECTION=1
 ```
 
-This build adds one option, `--inject-telltale-fault NAME@S`: from S
+This build adds two options. With `--inject-telltale-fault NAME@S`, from S
 seconds after start, telltale NAME is drawn inverted (lit when it should
 be off, dim when it should be on), while the published state stays
-correct. NAME is one of `turn_left`, `seatbelt`, `high_beam`,
-`check_engine`, `turn_right`. The version string ends in
+correct. NAME is one of `turn_left`, `brake`, `seatbelt`, `high_beam`,
+`check_engine`, `turn_right`.
+
+With `--inject-on-trigger` the fault starts on demand. Once per second the
+gauge looks for the file `/tmp/vcockpit-inject-fault`. When it appears, the
+telltale named in it is drawn inverted until the file is removed:
+
+```bash
+echo brake > /tmp/vcockpit-inject-fault
+```
+
+```
+cluster-gauge: injecting fault brake t=20182
+```
+
+An unknown name is logged and ignored. The version string ends in
 `+fault-injection`, and the build says so at start-up:
 
 ```
@@ -145,13 +201,13 @@ cluster-gauge: FAULT INJECTION BUILD: high_beam drawn inverted from 20.000 s
 cluster-gauge: fault injection: drawing high_beam inverted from t=20.004 s
 ```
 
-The default build contains no fault-injection code and rejects the
-option; `make check` verifies both. Use the fault-injection build for
+The default build contains no fault-injection code and rejects these
+options; `make check` verifies both. Use the fault-injection build for
 testing only.
 
 ## Pause control
 
-A left click anywhere on the gauge, or Space, pauses the drive cycle; the
+Only in the drive cycle. A left click anywhere on the gauge, or Space, pauses the drive cycle; the
 next click or Space resumes it. Held Space does not toggle again: key
 repeats are ignored. While paused, the speed, RPM and telltales hold and
 two white bars are drawn below the speed digits; frames are still drawn
@@ -206,6 +262,7 @@ To start the gauge automatically at guest boot, see
 
 | Option | Effect |
 |---|---|
+| `--source S` | `drive-cycle` (default), `vehicle` or `auto` |
 | `--seconds N` | Exit with status 0 after N seconds; N must be a finite number greater than 0 |
 | `--priority N` | Run at `SCHED_RR` priority N; if that fails, exit with status 1 |
 | `--help` | Print usage and exit |
@@ -218,7 +275,7 @@ then exits with status 0.
 Output:
 
 ```
-cluster-gauge 192e476: 1280x720, SCHED_RR priority 10 (inherited), mlockall ok
+cluster-gauge 192e476: 1280x720, SCHED_RR priority 10 (inherited), mlockall ok, source drive-cycle
 cluster-gauge: publishing telltale state to /vcockpit-telltale-state
 cluster-gauge: frames 300, 60.4 fps, overruns 0, longest frame 19.0 ms
 ...
@@ -226,8 +283,9 @@ cluster-gauge: stopped (--seconds elapsed): frames 1802, overruns 0, longest fra
 ```
 
 - The start-up line gives the version, the buffer size, the scheduling
-  policy and priority (inherited, or set by `--priority`), and whether
-  `mlockall()` succeeded; a failure is reported and is not fatal.
+  policy and priority (inherited, or set by `--priority`), whether
+  `mlockall()` succeeded (a failure is reported and is not fatal), and the
+  source.
 - Every 300 frames: the frame rate, the number of overruns since start (a
   frame taking longer than two display periods at 60 Hz, 33.3 ms) and the
   longest frame in those 300 frames.
@@ -247,7 +305,8 @@ allocate window buffers in that format.
 
 ## Tests
 
-The drive cycle has no QNX dependency and is tested on the host:
+The drive cycle and the vehicle map have no QNX dependency and are tested
+on the host:
 
 ```bash
 make -C qnx/cluster-gauge host-test
@@ -257,7 +316,9 @@ It checks the speed band and the telltales at fixed times, that the same
 time always gives the same state, and that speed stays within 0–200 km/h
 and RPM within 0–7000. It also checks the pause arithmetic: a pause holds
 the state, a resume continues without a jump, two toggles in one frame
-change nothing, and a pause at start holds the bulb check.
+change nothing, and a pause at start holds the bulb check. The vehicle map
+is checked for every combination of valid bits and values, at the speed
+limits, and for lost signals.
 
 In the guest, run `./cluster-gauge --seconds 60` and check that the
 frame counter of surface 1000 rises through the run

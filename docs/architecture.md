@@ -109,8 +109,10 @@ that only it can write.
 
 `telltale-monitor` is a separate process. Every 100 ms it reads back the guest's composed display, classifies each
 telltale as lit or dim at fixed sample points, and compares that with the commanded state. A mismatch that persists
-for three checks is a fault: it is logged and a warning band is shown over the cluster. The monitor also reports a
-gauge that stops publishing.
+for three checks is a fault: it is logged, checking stops, and the monitor posts a warning window over the cluster.
+In this QNX guest the window manager then pauses the gauge, so the screen freezes or goes blank instead of showing the
+warning ([telltale monitor](../qnx/telltale-monitor/README.md)). The monitor also reports a gauge that stops
+publishing.
 
 The monitor checks what QNX Screen composed inside the guest. It does not see the host compositor's output.
 

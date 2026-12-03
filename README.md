@@ -63,7 +63,8 @@ does not take the hypervisor down with it.
 | [`runbooks/`](runbooks/) | `vcockpit.sh`: start, stop and check the whole cockpit through the proxies; `keyboard-focus-watch.sh`: keyboard focus after host focus changes; `qnx-probe-launch.sh`: QNX and Debian side by side through QEMU's SDL display (the reference path the proxy replaces) |
 | [`guest/debian/`](guest/debian/) | cloud-init template for the Debian test guest |
 | [`qnx/`](qnx/) | Programs for the QNX guest: [`cluster-gauge`](qnx/cluster-gauge/), an instrument cluster drawn with Screen and OpenGL ES 2 (C, QNX SDP 8.0) |
-| [`qnx/telltale-monitor/`](qnx/telltale-monitor/) | `telltale-monitor`: checks the telltales on the composed display against the state the gauge commands, and shows a warning on a mismatch (C, QNX SDP 8.0) |
+| [`qnx/telltale-monitor/`](qnx/telltale-monitor/) | `telltale-monitor`: checks the telltales on the composed display against the state the gauge commands, and posts a warning on a mismatch (C, QNX SDP 8.0) |
+| [`qnx/vcockpit-state/`](qnx/vcockpit-state/) | `vcockpit-state`: prints the telltale state the gauge commands, the vehicle signals it reads and the monitor's faults, once or sampled to a file (C, QNX SDP 8.0) |
 | [`vecu/`](vecu/) | Virtual chassis ECU: a Zephyr program in QEMU that sends vehicle signals on a Linux virtual CAN bus, and `vecu-step`, a host tool that steps them. Not yet connected to the cockpit |
 | [`docs/`](docs/) | [Codelab: QNX 8.0 graphics from QEMU into a Wayland compositor](docs/codelab.md), [architecture](docs/architecture.md), [running the proxy](docs/running-the-proxy.md), [QNX guest setup](docs/qnx-guest.md), [pitfalls and fixes](docs/findings.md), [roadmap](docs/roadmap.md) |
 | [`docs/coding-standard.md`](docs/coding-standard.md) | C coding standard for code vcockpit owns, and the `make check` gate that enforces it |
