@@ -91,6 +91,79 @@ ignored.
 A lamp or brake change appears on the bus within about 10 ms. A new speed
 appears in the next 0x100 frame, at most 110 ms later.
 
+## Kuksa
+
+[Eclipse Kuksa](https://eclipse-kuksa.github.io/kuksa-website/) gives vehicle
+signals standard names, called VSS (Vehicle Signal Specification) names. Two
+of its programs run here, each in a container:
+
+- The **CAN provider** reads the vECU's frames from `vcan0` and turns them
+  into VSS signals. `kuksa/vss_dbc.json` says which CAN signal becomes which
+  VSS signal.
+- The **Databroker** keeps the latest value of each signal and tells its
+  subscribers about every update.
+
+| VSS signal | From CAN signal |
+|---|---|
+| `Vehicle.Speed` (km/h) | `VehicleSpeed` |
+| `Vehicle.Body.Lights.DirectionIndicator.Left.IsSignaling` | `TurnLampLeft` |
+| `Vehicle.Body.Lights.DirectionIndicator.Right.IsSignaling` | `TurnLampRight` |
+| `Vehicle.Chassis.ParkingBrake.IsEngaged` | `ParkingBrakeEngaged` |
+| `Vehicle.Chassis.Axle.Row1.Wheel.Left.Brake.IsFluidLevelLow` | `BrakeFluidLow` |
+
+Start both from this directory, with `vcan0` up. Two rules apply:
+
+1. Before you start the Databroker, wait until
+   `ss -tan 'sport = :55555'` lists no connection, only its header line.
+   Right after a stop, the port can still be in use, and the Databroker then
+   exits with "Address in use".
+2. Start the CAN provider only when the Databroker listens on
+   127.0.0.1:55555. Check with `ss -ltn 'sport = :55555'`. The provider does
+   not retry: if nothing listens, it exits.
+
+Start the Databroker:
+
+```sh
+docker run -d --name vcockpit-databroker --network host -v "$PWD/kuksa:/vcockpit/kuksa:ro" -v "$PWD/can:/vcockpit/can:ro" ghcr.io/eclipse-kuksa/kuksa-databroker:0.7.1@sha256:529d8c6d3cc223362667672978bcb8f92c4d356b25aedd336e7a2e004d7279bd --address 127.0.0.1 --insecure
+```
+
+When it listens, start the CAN provider:
+
+```sh
+docker run -d --name vcockpit-can-provider --network host -v "$PWD/kuksa:/vcockpit/kuksa:ro" -v "$PWD/can:/vcockpit/can:ro" ghcr.io/eclipse-kuksa/kuksa-can-provider/can-provider:0.5.1@sha256:41f5abffe30be4dd0bf6d82f28ca149d327e2d6de8619b562a12035a30da0c8e --config /vcockpit/kuksa/can-provider.ini --use-socketcan --no-val2dbc
+```
+
+Subscribe from Python 3.11 or later with `pip install kuksa-client==0.6.0`:
+
+```python
+from kuksa_client.grpc import VSSClient
+
+with VSSClient("127.0.0.1", 55555) as client:
+    for updates in client.subscribe_current_values(["Vehicle.Speed"]):
+        print(updates["Vehicle.Speed"])
+```
+
+The first update is the value the Databroker already has. Its `value` is
+`None` if no frame has arrived yet. After that, every frame gives an update, even if the
+value did not change.
+
+Stop both:
+
+```sh
+docker stop vcockpit-can-provider vcockpit-databroker
+docker rm vcockpit-can-provider vcockpit-databroker
+```
+
+`make -C kuksa vss` copies the VSS file out of the Databroker image.
+`make -C kuksa check` then checks the mapping against it. Pass a Python with
+ruff, mypy, pytest and cantools as `PYTHON=`.
+
+The Databroker runs without encryption (TLS) and without access tokens, so
+it does not check who connects. Any program on the host can read or change
+every signal. This gap is accepted because the Databroker listens only on
+127.0.0.1, which other machines cannot reach. Keep `--address 127.0.0.1`:
+without it, the image listens on every network interface.
+
 ## What is not protected
 
 These gaps are accepted because `vcan0` is a test bus on one person's
