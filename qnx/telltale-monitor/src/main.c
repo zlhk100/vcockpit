@@ -16,7 +16,13 @@
  * can add faults; status lines continue. The overlay window is not created
  * before a fault because this guest's window manager pauses the other
  * programs while any other window exists. The monitor never writes the
- * shared object: its mapping is read-only.
+ * gauge's shared object: its mapping is read-only.
+ *
+ * The monitor publishes the faults it has latched as one atomic word in its
+ * own shared object (monitor_faults.h), on every latch and once per second.
+ * When the gauge reports that its vehicle signals are lost, the monitor logs
+ * it; that is not a fault, and the state the gauge commands meanwhile is
+ * compared like any other.
  *
  * State and threads: one thread runs all of the program; it creates none.
  * All state is automatic in main and reached through pointers main passes.
@@ -35,10 +41,17 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "monitor_faults.h"
 #include "telltale_layout.h"
 
 #define TOLERANCE 8		/* per channel, 8-bit units */
 #define DEBOUNCE_CYCLES 3u	/* consecutive mismatching compared cycles */
+
+/* Bits the gauge may set in the commanded word */
+#define COMMANDED_ALL (TT_ALL | TT_STATUS_SIGNALS_LOST)
+
+/* The longest list displayed_list() builds */
+#define DISPLAYED_LIST_MAX ((size_t)TELLTALE_COUNT * 8u)
 
 /* ==== classification and comparison: no platform dependency ==== */
 
@@ -166,6 +179,35 @@ static const char *displayed_name(enum displayed d)
 	}
 }
 
+/* The names of the states in disp, in the order of telltale_table,
+ * separated by commas. */
+static void displayed_list(char out[DISPLAYED_LIST_MAX], const enum displayed disp[TELLTALE_COUNT])
+{
+	size_t i, n = 0;
+
+	for (i = 0; i < TELLTALE_COUNT; i++) {
+		const char *s = displayed_name(disp[i]);
+
+		if (i > 0u && n + 1u < DISPLAYED_LIST_MAX)
+			out[n++] = ',';
+		while (*s != '\0' && n + 1u < DISPLAYED_LIST_MAX)
+			out[n++] = *s++;
+	}
+	out[n] = '\0';
+}
+
+/* What to log when the commanded bits go from was to bits: "lost" when
+ * vehicle signals are lost, "restored" when they are back, else NULL. */
+static const char *signals_edge(const unsigned change[2])
+{
+	unsigned was = change[0] & TT_STATUS_SIGNALS_LOST;
+	unsigned is = change[1] & TT_STATUS_SIGNALS_LOST;
+
+	if (was == is)
+		return NULL;
+	return is ? "lost" : "restored";
+}
+
 #ifndef TELLTALE_MONITOR_HOST_TEST
 /* ==== the program: Screen, shared memory, the cycle ==== */
 
@@ -188,6 +230,7 @@ static const char *displayed_name(enum displayed d)
 #define PERIOD_MS_DEFAULT 100
 #define PERIOD_MS_MIN 50
 #define PERIOD_MS_MAX 1000
+#define FAULT_PUBLISH_NS 1000000000LL	/* publish the fault word at least this often */
 #define STALE_NS 500000000LL		/* seq unchanged this long: gauge not updating */
 #define OPEN_RETRY_NS 100000000LL	/* shared object: retry every 100 ms ... */
 #define OPEN_RETRIES 100		/* ... for up to 10 s */
@@ -212,12 +255,22 @@ struct options {
 	int period_ms;
 	int priority;
 	int set_priority;	/* 1: --priority given */
+	int log_checks;		/* 1: --log-checks given */
 };
 
 /* The read-only mapping of the gauge's shared object. */
 struct state_view {
 	void *map;			/* NULL: not mapped; mapped PROT_READ */
 	const _Atomic uint64_t *word;
+};
+
+/* The published fault word: the mapping of the monitor's own object. */
+struct fault_word {
+	void *map;		/* NULL: not mapped */
+	_Atomic uint64_t *word;
+	uint32_t seq;		/* seq of the last published word */
+	unsigned mask;		/* faults latched so far */
+	int64_t t_publish;	/* when it was last published, CLOCK_MONOTONIC ns */
 };
 
 /* Screen objects: one display-manager context; the capture pixmap and its
@@ -305,10 +358,11 @@ static void usage(FILE *f, const char *argv0)
 {
 	/* usage text; nothing to do if the write fails */
 	(void)fprintf(f,
-		      "usage: %s [--period-ms N] [--priority N] [--help] [--version]\n"
+		      "usage: %s [--period-ms N] [--priority N] [--log-checks] [--help] [--version]\n"
 		      "  --period-ms N  check every N ms, %d..%d (default %d)\n"
 		      "  --priority N   run at SCHED_RR priority N (default: inherited);\n"
-		      "                 recommended: above cluster-gauge's priority\n",
+		      "                 recommended: above cluster-gauge's priority\n"
+		      "  --log-checks   print one line per check\n",
 		      argv0, PERIOD_MS_MIN, PERIOD_MS_MAX, PERIOD_MS_DEFAULT);
 }
 
@@ -335,6 +389,7 @@ static enum args_result parse_args(int argc, char **argv, struct options *o)
 	o->period_ms = PERIOD_MS_DEFAULT;
 	o->priority = 0;
 	o->set_priority = 0;
+	o->log_checks = 0;
 	for (i = 1; i < argc; i++) {
 		if (strcmp(argv[i], "--help") == 0) {
 			usage(stdout, argv[0]);
@@ -351,6 +406,8 @@ static enum args_result parse_args(int argc, char **argv, struct options *o)
 			if (parse_int(argv[++i], &o->priority) != 0)
 				return ARGS_BAD;
 			o->set_priority = 1;
+		} else if (strcmp(argv[i], "--log-checks") == 0) {
+			o->log_checks = 1;
 		} else {
 			return ARGS_BAD;
 		}
@@ -529,6 +586,73 @@ static int state_open(struct state_view *sv, const sigset_t *sigs)
 static uint64_t state_load(const struct state_view *sv)
 {
 	return atomic_load_explicit(sv->word, memory_order_acquire);
+}
+
+/* ---- the published fault word ---- */
+
+/* Publish fw->mask: one atomic store. Precondition: fault_word_open
+ * succeeded. Cannot fail. */
+static void fault_word_publish(struct fault_word *fw)
+{
+	fw->seq++;
+	if (fw->seq == 0u)
+		fw->seq = 1u;	/* 0 means "nothing published" */
+	fw->t_publish = now_ns();
+	atomic_store_explicit(fw->word, monitor_faults_pack(fw->seq, fw->mask),
+			      memory_order_release);
+}
+
+/* Create (or reuse) the object, size it, map it read-write and publish "no
+ * fault". Returns 0, or -1 after printing the failing call; on failure
+ * nothing is left mapped or linked. */
+static int fault_word_open(struct fault_word *fw)
+{
+	void *m;
+	int fd;
+
+	memset(fw, 0, sizeof(*fw));
+	fw->map = NULL;
+	fw->word = NULL;
+	fd = shm_open(MONITOR_FAULTS_SHM_NAME, O_RDWR | O_CREAT, 0644);
+	if (fd < 0) {
+		fail_errno("shm_open(" MONITOR_FAULTS_SHM_NAME ")");
+		return -1;
+	}
+	if (ftruncate(fd, (off_t)MONITOR_FAULTS_SHM_SIZE) != 0) {
+		fail_errno("ftruncate(" MONITOR_FAULTS_SHM_NAME ")");
+		/* failure path: the descriptor and name are released; nothing
+		 * further to do if that fails */
+		(void)close(fd);
+		(void)shm_unlink(MONITOR_FAULTS_SHM_NAME);
+		return -1;
+	}
+	m = mmap(NULL, MONITOR_FAULTS_SHM_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (m == MAP_FAILED) {
+		fail_errno("mmap(" MONITOR_FAULTS_SHM_NAME ")");
+		/* failure path, as above */
+		(void)close(fd);
+		(void)shm_unlink(MONITOR_FAULTS_SHM_NAME);
+		return -1;
+	}
+	/* the mapping stays valid without the descriptor; a failed close
+	 * leaks one descriptor and changes nothing else */
+	(void)close(fd);
+	fw->map = m;
+	fw->word = m;
+	fault_word_publish(fw);
+	return 0;
+}
+
+/* Unmap and unlink the object. Safe after a failed fault_word_open. */
+static void fault_word_close(struct fault_word *fw)
+{
+	if (fw->map == NULL)
+		return;
+	/* shutdown: nothing further to release if these fail */
+	(void)munmap(fw->map, MONITOR_FAULTS_SHM_SIZE);
+	(void)shm_unlink(MONITOR_FAULTS_SHM_NAME);
+	fw->map = NULL;
+	fw->word = NULL;
 }
 
 /* ---- Screen ---- */
@@ -798,6 +922,9 @@ struct monitor_state {
 	uint32_t last_seq;	/* seq seen last */
 	int64_t t_seq_change;	/* when seq last changed, CLOCK_MONOTONIC ns */
 	int fault_state;	/* latched by the first fault: checks stopped */
+	unsigned last_bits;	/* commanded bits of the last check */
+	int log_checks;		/* 1: one line per check */
+	struct fault_word *fw;
 };
 
 /* Enter the fault state: stop checking, show the overlay. A failure to
@@ -806,6 +933,7 @@ struct monitor_state {
 static void fault_enter(struct screen_objs *so, struct monitor_state *ms)
 {
 	ms->fault_state = 1;
+	fault_word_publish(ms->fw);
 	if (overlay_show(so) == 0)
 		log_out("telltale-monitor: fault state: checks stopped, overlay shown\n");
 	else
@@ -831,8 +959,20 @@ static void react(struct screen_objs *so, struct monitor_state *ms, unsigned new
 			(unsigned)t_ms);
 		cs->faults++;
 	}
+	ms->fw->mask |= newly;
 	if (newly)
 		fault_enter(so, ms);
+}
+
+/* --log-checks: one line for the check of word w. */
+static void check_line(uint64_t w, const enum displayed disp[TELLTALE_COUNT], int skipped)
+{
+	char list[DISPLAYED_LIST_MAX];
+
+	displayed_list(list, disp);
+	log_out("telltale-monitor: check t=%u seq=%u commanded=0x%04x displayed=%s skipped=%d\n",
+		(unsigned)telltale_state_t_ms(w), (unsigned)telltale_state_seq(w),
+		telltale_state_bits(w), list, skipped);
 }
 
 /* The checks of one cycle; none in the fault state. Cannot fail: a failed
@@ -846,6 +986,9 @@ static void check_once(struct screen_objs *so, const struct state_view *sv,
 	uint32_t t_ms = telltale_state_t_ms(w);
 	unsigned bits = telltale_state_bits(w);
 	const unsigned char *img = so->cap_ptr;
+	const unsigned change[2] = { ms->last_bits, bits };
+	const char *edge = signals_edge(change);
+	int skip;
 	size_t i;
 
 	if (ms->fault_state)
@@ -857,18 +1000,23 @@ static void check_once(struct screen_objs *so, const struct state_view *sv,
 		ms->t_seq_change = t_now;
 	} else if (t_now - ms->t_seq_change >= STALE_NS) {
 		cs->faults++;
+		ms->fw->mask |= MONITOR_FAULT_NOT_UPDATING;
 		log_out("telltale-monitor: FAULT gauge not updating seq=%u t=%u\n",
 			(unsigned)seq, (unsigned)t_ms);
 		fault_enter(so, ms);
 		return;
 	}
-	if ((bits & ~TT_ALL) != 0u) {
+	if ((bits & ~COMMANDED_ALL) != 0u) {
 		cs->faults++;
 		log_out("telltale-monitor: FAULT commanded state invalid bits=0x%04x t=%u\n",
 			bits, (unsigned)t_ms);
 		fault_enter(so, ms);
 		return;
 	}
+
+	if (edge != NULL)
+		log_out("telltale-monitor: vehicle signals %s t=%u\n", edge, (unsigned)t_ms);
+	ms->last_bits = bits;
 
 	/* 2. Capture the composed display. A failed capture counts as
 	 * unknown for every telltale. */
@@ -881,14 +1029,17 @@ static void check_once(struct screen_objs *so, const struct state_view *sv,
 	/* 3. Skip the comparison if nothing is published yet, or if the
 	 * commanded bits changed during the capture. */
 	w2 = state_load(sv);
-	if (seq == 0u || telltale_state_bits(w2) != bits) {
-		cs->skipped++;
-		return;
-	}
+	skip = seq == 0u || telltale_state_bits(w2) != bits;
 
 	/* 4.-6. Classify, compare, react. */
 	for (i = 0; i < TELLTALE_COUNT; i++)
 		disp[i] = classify(img, &so->geom, &telltale_table[i]);
+	if (ms->log_checks)
+		check_line(w, disp, skip);
+	if (skip) {
+		cs->skipped++;
+		return;
+	}
 	react(so, ms, compare_cycle(&ms->cmp, bits, disp), disp, w, cs);
 }
 
@@ -900,13 +1051,15 @@ static void status_line(const struct cycle_stats *cs)
 }
 
 static enum stop_reason run(struct screen_objs *so, const struct state_view *sv,
-			    const struct options *o, const sigset_t *sigs, struct cycle_stats *cs)
+			    struct fault_word *fw, const struct options *o, const sigset_t *sigs, struct cycle_stats *cs)
 {
 	const int64_t period = (int64_t)o->period_ms * 1000000LL;
 	struct monitor_state ms;
 	int64_t next = now_ns();
 
 	memset(&ms, 0, sizeof(ms));
+	ms.log_checks = o->log_checks;
+	ms.fw = fw;
 	ms.last_seq = telltale_state_seq(state_load(sv));
 	ms.t_seq_change = next;
 	for (;;) {
@@ -929,6 +1082,8 @@ static enum stop_reason run(struct screen_objs *so, const struct state_view *sv,
 			return STOP_SIGTERM;
 
 		check_once(so, sv, &ms, t_start, cs);
+		if (t_start - fw->t_publish >= FAULT_PUBLISH_NS)
+			fault_word_publish(fw);
 
 		t_end = now_ns();
 		if (t_end - t_start > cs->longest_ns)
@@ -949,6 +1104,7 @@ int main(int argc, char **argv)
 	struct options opt;
 	struct sched_info si = { 0, 0 };
 	struct state_view sv;
+	struct fault_word fw;
 	struct screen_objs so;
 	struct cycle_stats cs;
 	sigset_t sigs;
@@ -976,22 +1132,28 @@ int main(int argc, char **argv)
 		state_close(&sv);
 		return 1;
 	}
+	if (fault_word_open(&fw) != 0) {
+		screen_shutdown(&so);
+		state_close(&sv);
+		return 1;
+	}
 
 	mlock_rc = mlockall(MCL_CURRENT | MCL_FUTURE);
 	if (mlock_rc != 0)
 		mlock_errno = errno;
 
 	log_out("telltale-monitor %s: display %dx%d, period %d ms, %s priority %d (%s), "
-		"mlockall %s%s, reading %s\n",
+		"mlockall %s%s, reading %s, publishing faults to %s\n",
 		TELLTALE_MONITOR_VERSION, so.geom.width, so.geom.height, opt.period_ms,
 		policy_name(si.policy), si.priority,
 		opt.set_priority ? "set by --priority" : "inherited",
 		mlock_rc == 0 ? "ok" : "failed: ", mlock_rc == 0 ? "" : strerror(mlock_errno),
-		TELLTALE_STATE_SHM_NAME);
+		TELLTALE_STATE_SHM_NAME, MONITOR_FAULTS_SHM_NAME);
 
 	memset(&cs, 0, sizeof(cs));
-	why = run(&so, &sv, &opt, &sigs, &cs);
+	why = run(&so, &sv, &fw, &opt, &sigs, &cs);
 
+	fault_word_close(&fw);
 	screen_shutdown(&so);
 	state_close(&sv);
 	log_out("telltale-monitor: stopped (%s): cycles %lu, skipped %lu, overruns %lu, "
@@ -1132,6 +1294,38 @@ int main(void)
 	for (k = 0; k < 2; k++)
 		expect(&failures, cycle(&c, img, &g, TT_SEATBELT) == 0, "seat belt dim: debouncing");
 	expect(&failures, cycle(&c, img, &g, TT_SEATBELT) == TT_SEATBELT, "seat belt dim: fault");
+
+	/* Displayed list, signals-lost edges */
+	{
+		char list[DISPLAYED_LIST_MAX];
+		enum displayed d[TELLTALE_COUNT];
+		unsigned change[2] = { 0u, 0u };
+
+		for (i = 0; i < TELLTALE_COUNT; i++)
+			d[i] = DISP_UNKNOWN;
+		displayed_list(list, d);
+		expect(&failures, strlen(list) == TELLTALE_COUNT * 8u - 1u, "displayed list: longest fits");
+		d[0] = DISP_LIT;
+		d[1] = DISP_DIM;
+		displayed_list(list, d);
+		expect(&failures, strncmp(list, "lit,dim,unknown,", 16) == 0, "displayed list: text");
+		expect(&failures, signals_edge(change) == NULL, "edge: none");
+		change[1] = TT_STATUS_SIGNALS_LOST | TT_BRAKE;
+		expect(&failures, strcmp(signals_edge(change), "lost") == 0, "edge: lost");
+		change[0] = TT_STATUS_SIGNALS_LOST;
+		expect(&failures, signals_edge(change) == NULL, "edge: still lost");
+		change[1] = TT_BRAKE;
+		expect(&failures, strcmp(signals_edge(change), "restored") == 0, "edge: restored");
+	}
+
+	/* The brake telltale is compared like the others */
+	memset(&c, 0, sizeof(c));
+	paint(img, &g, 0);
+	for (k = 0; k < 2; k++)
+		expect(&failures, cycle(&c, img, &g, TT_BRAKE | TT_STATUS_SIGNALS_LOST) == 0,
+		       "brake dim: debouncing");
+	expect(&failures, cycle(&c, img, &g, TT_BRAKE | TT_STATUS_SIGNALS_LOST) == TT_BRAKE,
+	       "brake dim: fault, signals lost is not one");
 
 	/* Shared word */
 	expect(&failures, telltale_state_seq(telltale_state_pack(7u, 70000u, TT_ALL | 0x100u)) == 7u,
