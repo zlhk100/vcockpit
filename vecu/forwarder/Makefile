@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Lei Zhou
 #
-# check: ruff (default rules, S and B), mypy --strict and pytest.
+# check: ruff (rule sets E, F, W, S and B), mypy --strict and pytest.
 # PYTHON is a Python >= 3.11 with kuksa-client 0.6.0, ruff, mypy, pytest and
 # cantools. The forwarder itself needs only kuksa-client.
 

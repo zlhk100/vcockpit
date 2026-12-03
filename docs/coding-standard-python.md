@@ -10,8 +10,8 @@ forwarder. Each directory's `make check` enforces these rules.
 
 - Python 3.11 or later. The standard library first; a third-party package only where it is the owner's own client
   or format library, pinned to an exact version in `pyproject.toml`.
-- `ruff check` with its default rules plus `S` (security) and `B` (likely bugs). A suppressed finding carries a reason
-  on the same line.
+- `ruff check` with the rule sets `E`, `F` and `W` (errors and style), `S` (security) and `B` (likely bugs). A
+  suppressed finding carries a reason on the same line.
 - `mypy --strict` reports nothing.
 - `pytest` covers every pure function: encoding, decoding, validation and parsing.
 - No mutable state at module level. Module-level names are constants; state lives in objects that `main` or the

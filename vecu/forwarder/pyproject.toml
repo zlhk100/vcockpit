@@ -13,7 +13,7 @@ line-length = 100
 cache-dir = "build/ruff"
 
 [tool.ruff.lint]
-extend-select = ["S", "B"]
+select = ["E", "F", "W", "S", "B"]
 
 [tool.ruff.lint.per-file-ignores]
 # assert is how pytest states an expectation

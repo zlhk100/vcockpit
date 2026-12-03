@@ -149,10 +149,11 @@ vehicle signals and read by the gauge once per frame. Its layout is in
 - every telltale is on for the first 2 s after start
 - pause is ignored, and each request is logged
 
-If the object is missing, or its sequence number has not changed for
-500 ms, the vehicle signals are lost: every signal counts as not valid.
-The gauge keeps looking for the object every 100 ms, so it recovers when
-the sender starts again. Log lines:
+If the object is missing, its sequence number has not changed for
+500 ms, or none of the five signals is valid, the vehicle signals are
+lost: every signal counts as not valid. While the object is missing or
+not changing, the gauge looks for it again every 100 ms, so it recovers
+when the sender starts again. Log lines:
 
 ```
 cluster-gauge: source vehicle (auto) t=2792
