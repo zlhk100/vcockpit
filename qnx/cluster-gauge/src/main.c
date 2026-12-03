@@ -916,6 +916,7 @@ struct frame_source {
 	int vehicle_started;		/* a frame was shown in vehicle mode */
 	unsigned commanded;		/* telltale bits last logged */
 	unsigned lost;			/* signals_lost last logged */
+	int dead;			/* nobody published the word in the last frame */
 };
 
 /* t in whole milliseconds, for log lines. */
@@ -951,12 +952,13 @@ static void vehicle_frame(struct frame_source *fr, struct drive_cycle_toggles re
 
 	for (i = 0; i < req.count; i++)
 		log_out("cluster-gauge: pause request ignored in vehicle mode t=%lu\n", ms_of(t));
-	if ((!fr->vehicle_started || fr->lost) && t >= fr->vi->t_retry) {
+	if ((!fr->vehicle_started || fr->dead) && t >= fr->vi->t_retry) {
 		fr->vi->t_retry = t + VEHICLE_RETRY_S;
 		/* the result is in vi: without an object the word is missing */
 		(void)vehicle_input_open(fr->vi);
 	}
 	in = vehicle_input_read(fr->vi, t);
+	fr->dead = vehicle_word_dead(&in);
 	vehicle_map(&in, st);
 	if (!fr->vehicle_started || st->signals_lost != fr->lost)
 		log_out("cluster-gauge: vehicle signals %s t=%lu\n",

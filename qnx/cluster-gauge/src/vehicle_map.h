@@ -23,9 +23,13 @@ struct vehicle_reading {
 
 /* The state to show for reading in. A signal that is not valid shows its
  * safe state: speed 0 with no digits, turn telltales off, brake telltale
- * on. A word that is missing, has seq 0 or has not changed for
- * VEHICLE_LOST_MS sets signals_lost and makes every signal not valid.
- * Cannot fail. */
+ * on. signals_lost is set, and every signal is not valid, if the word is
+ * dead (below) or none of its signals is valid. Cannot fail. */
 void vehicle_map(const struct vehicle_reading *in, struct gauge_state *s);
+
+/* 1 if nobody publishes the word: it is missing, has seq 0 or has not
+ * changed for VEHICLE_LOST_MS. A word that is published with no valid
+ * signal is not dead. Cannot fail. */
+int vehicle_word_dead(const struct vehicle_reading *in);
 
 #endif

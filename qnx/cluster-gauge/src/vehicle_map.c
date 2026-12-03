@@ -15,6 +15,11 @@ static int has(unsigned flags, unsigned mask)
 	return (flags & mask) == mask;
 }
 
+int vehicle_word_dead(const struct vehicle_reading *in)
+{
+	return !in->present || vehicle_state_seq(in->word) == 0u || in->age_ms >= VEHICLE_LOST_MS;
+}
+
 void vehicle_map(const struct vehicle_reading *in, struct gauge_state *s)
 {
 	unsigned flags = vehicle_state_flags(in->word);
@@ -22,7 +27,7 @@ void vehicle_map(const struct vehicle_reading *in, struct gauge_state *s)
 
 	s->paused = 0u;
 	s->signals_lost = 0u;
-	if (!in->present || vehicle_state_seq(in->word) == 0u || in->age_ms >= VEHICLE_LOST_MS) {
+	if (vehicle_word_dead(in) || (flags & VS_VALID_ALL) == 0u) {
 		s->signals_lost = 1u;
 		flags = 0u;
 	}
@@ -86,7 +91,7 @@ static void all_flags(int *failures)
 
 		/* an input that is not valid lights the brake telltale in any case */
 		expect(failures, s.telltales == want, "telltales", f);
-		expect(failures, s.signals_lost == 0u && s.paused == 0u, "status", f);
+		expect(failures, s.signals_lost == ((f & 0x3e0u) == 0u) && s.paused == 0u, "status", f);
 		expect(failures, s.speed_valid == ((f & 0x20u) != 0u), "speed valid", f);
 		expect(failures, s.speed_kmh == ((f & 0x20u) ? 50.0f : 0.0f), "speed", f);
 		s = map(word_of(5000u, f), 0.0, 1.99);
@@ -97,6 +102,43 @@ static void all_flags(int *failures)
 	}
 }
 
+/* Lost, and dead or not, for each way the signals can go missing. */
+static void lost_and_dead(int *failures)
+{
+	const unsigned values = VS_VALUES_ALL;
+	struct vehicle_reading in = { word_of(5000u, values), 1u, 0.0, 10.0 };
+	struct gauge_state s;
+	unsigned bit;
+
+	/* Published, none valid: lost, but not dead (no need to re-open) */
+	vehicle_map(&in, &s);
+	expect(failures, s.signals_lost == 1u && s.telltales == TT_BRAKE && s.speed_valid == 0u,
+	       "none valid: lost", values);
+	expect(failures, vehicle_word_dead(&in) == 0, "none valid: not dead", values);
+	/* One valid, four not: not lost, each signal has its safe state */
+	for (bit = VS_VALID_SPEED; bit <= VS_VALID_FLUID_LOW; bit <<= 1) {
+		in.word = word_of(5000u, bit);
+		vehicle_map(&in, &s);
+		expect(failures, s.signals_lost == 0u && (s.telltales & TT_BRAKE) != 0u,
+		       "one valid: not lost, brake on", bit);
+		expect(failures, s.speed_valid == (bit == VS_VALID_SPEED), "one valid: speed", bit);
+		expect(failures, vehicle_word_dead(&in) == 0, "one valid: not dead", bit);
+	}
+	/* Stalled or missing: lost and dead, whatever is valid */
+	in = (struct vehicle_reading){ word_of(5000u, VS_VALID_ALL), 1u, 500.0, 10.0 };
+	vehicle_map(&in, &s);
+	expect(failures, s.signals_lost == 1u && vehicle_word_dead(&in) == 1, "stalled", VS_VALID_ALL);
+	in.age_ms = 499.9;
+	vehicle_map(&in, &s);
+	expect(failures, s.signals_lost == 0u && vehicle_word_dead(&in) == 0, "not yet stalled",
+	       VS_VALID_ALL);
+	in = (struct vehicle_reading){ 0u, 0u, 0.0, 10.0 };
+	vehicle_map(&in, &s);
+	expect(failures, s.signals_lost == 1u && vehicle_word_dead(&in) == 1, "missing", 0u);
+	in = (struct vehicle_reading){ word_of(5000u, VS_VALID_ALL) & 0xffffffffULL, 1u, 0.0, 10.0 };
+	expect(failures, vehicle_word_dead(&in) == 1, "seq 0: dead", VS_VALID_ALL);
+}
+
 int main(void)
 {
 	const unsigned ok = VS_VALID_ALL;
@@ -105,6 +147,7 @@ int main(void)
 	int failures = 0;
 
 	all_flags(&failures);
+	lost_and_dead(&failures);
 
 	/* Speed limits: shown up to the scale's end; 0xFFFF and above the
 	 * field's limit are not valid even with the valid bit set */
