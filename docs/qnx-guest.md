@@ -76,8 +76,8 @@ back to.
 
 ## Autostart overlay
 
-`runbooks/vcockpit.sh` never logs into the guest: the cluster gauge and
-its telltale monitor start at boot from an overlay disk,
+`runbooks/vcockpit.sh` never logs into the guest. The vehicle receiver, the
+cluster gauge and its telltale monitor start at boot from an overlay disk,
 `output/vcockpit-qnx.qcow2`, whose backing file is `disk-qemu`. QEMU opens
 the backing file read-only, so `disk-qemu` itself is never written.
 
@@ -86,32 +86,34 @@ qemu-img create -f qcow2 -b "$QNX_DIR/output/disk-qemu" -F raw \
     "$QNX_DIR/output/vcockpit-qnx.qcow2"
 ```
 
-The overlay was prepared once by booting it without `-snapshot`, with the
-`-drive` line pointing at the overlay (`format=qcow2`) and the serial
-console on a unix socket, and, as root on that console:
+The overlay was prepared by booting it without `-snapshot`, with the `-drive`
+line pointing at the overlay (`format=qcow2`) and the serial console on a
+unix socket, and, as root on that console:
 
-1. Copying `qnx/cluster-gauge/build/cluster-gauge` and
-   `qnx/telltale-monitor/build/telltale-monitor` (default builds) to
-   `/system/bin/` (`/system` is `/usr`, a writable qnx6 partition).
+1. Copying the default builds of `vehicle-receiver`, `cluster-gauge`,
+   `telltale-monitor` and `vcockpit-state` (each from `build/` in its
+   directory under `qnx/`) to `/system/bin/`, mode 755. (`/system` is `/usr`,
+   a writable qnx6 partition.)
 2. Copying `/system/etc/startup/post_startup.sh` to `post_startup.sh.orig`.
-3. Adding these lines to `post_startup.sh`, just before its final
-   `exit 0`:
+3. Adding these lines to `post_startup.sh`, just before its final `exit 0`:
 
    ```sh
-   # vcockpit: start the cluster gauge and its telltale monitor once the window
-   # manager's launcher (started after this script) is up, so that the gauge is
-   # the foreground window
+   # vcockpit: once the window manager's launcher (started after this script) is up,
+   # start the vehicle receiver, the cluster gauge and its telltale monitor, so that
+   # the gauge is the foreground window. Output goes to the serial console and /tmp.
    (
        i=0
        while [ $i -lt 60 ] && ! pidin -f an | grep -q demolauncher; do sleep 1; i=$((i+1)); done
        sleep 10
-       /system/bin/cluster-gauge > /tmp/cluster-gauge.log 2>&1 &
+       /system/bin/vehicle-receiver 2>&1 | tee /tmp/vehicle-receiver.log > /dev/ser1 &
+       /system/bin/cluster-gauge --source auto 2>&1 | tee /tmp/cluster-gauge.log > /dev/ser1 &
        sleep 2
-       /system/bin/telltale-monitor > /tmp/telltale-monitor.log 2>&1 &
+       /system/bin/telltale-monitor 2>&1 | tee /tmp/telltale-monitor.log > /dev/ser1 &
    ) &
    ```
 
-4. `sync; shutdown -b`, then stopping QEMU (SIGTERM) once the console has
+4. Setting up [key login](#command-path-into-the-guest).
+5. `sync; shutdown -b`, then stopping QEMU (SIGTERM) once the console has
    gone quiet. QNX `shutdown` without `-b` reboots, and the halted guest
    does not power off.
 
@@ -119,7 +121,78 @@ The window manager and the launcher are started by `full_startup.sh`,
 after `post_startup.sh`. A gauge started directly from `post_startup.sh`
 ends up behind the launcher, and the monitor then reports every
 commanded telltale as not displayed; hence the wait for the launcher.
-Both programs log to `/tmp` in the guest.
+
+The programs' output goes to the serial console, so the host can read it in
+the run's `qemu-qnx.log`, and to files in `/tmp` in the guest. With
+`--source auto` the gauge shows vehicle signals if they arrive within 10 s of
+its start, and otherwise its own drive cycle. One image serves both.
+
+## Fault-injection image
+
+A second overlay, `output/vcockpit-qnx-fi.qcow2`, is made the same way. It
+differs in two places:
+
+- `/system/bin/cluster-gauge` is the build made with `FAULT_INJECTION=1`.
+- The gauge's line in `post_startup.sh` starts
+  `/system/bin/cluster-gauge --inject-on-trigger --source auto`.
+
+Select it with `QNX_DISK`:
+
+```bash
+QNX_DISK="$QNX_DIR/output/vcockpit-qnx-fi.qcow2" runbooks/vcockpit.sh start
+```
+
+The gauge's start line then names a version ending in `+fault-injection`.
+
+## Command path into the guest
+
+The launcher forwards 127.0.0.1:2223 on the host to the guest's SSH server.
+In both images root logs in with a key; password login is off. Each overlay
+holds one public key, and its private key stays on the host.
+
+To put your own public key in an overlay, boot it without `-snapshot` and, as
+root on the serial console:
+
+1. Write `/etc/ssh/sshd_config.d/50-vcockpit.conf`:
+
+   ```
+   PasswordAuthentication no
+   KbdInteractiveAuthentication no
+   PermitRootLogin prohibit-password
+   ```
+
+   The image's `sshd_config` includes this directory before its own settings.
+2. Put the public key in `/data/home/root/.ssh/authorized_keys`, the
+   directory mode 700 and the file mode 600, both owned by root.
+3. `sshd -t`, then shut down as above.
+
+Run a command in the guest with:
+
+```bash
+ssh -p 2223 -i ~/.ssh/your-key root@127.0.0.1 uname -a
+```
+
+Pause the gauge, to see the monitor report that it stopped updating, and
+resume it:
+
+```bash
+ssh -p 2223 -i ~/.ssh/your-key root@127.0.0.1 slay -s SIGSTOP cluster-gauge
+ssh -p 2223 -i ~/.ssh/your-key root@127.0.0.1 slay -s SIGCONT cluster-gauge
+```
+
+`slay` returns the number of processes it signalled, so status 1 here means
+it worked. After a fault the window manager keeps the gauge paused, so
+resuming does not bring the display back; restart the guest.
+
+In the fault-injection image, draw the brake telltale wrong:
+
+```bash
+ssh -p 2223 -i ~/.ssh/your-key root@127.0.0.1 'echo brake > /tmp/vcockpit-inject-fault'
+```
+
+Anyone who holds the private key has a root shell in the guest. The SSH host
+keys come from `disk-qemu`, so both overlays present the same ones. The port
+is open only on 127.0.0.1; this is meant for one person's computer.
 
 ## Limits of this image
 
