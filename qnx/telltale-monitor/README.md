@@ -60,10 +60,9 @@ one 64-bit word ([`monitor_faults.h`](../common/monitor_faults.h)):
 |---|---|
 | 63–32 | sequence number, +1 per publish |
 | 31–16 | 0 |
-| 15–0 | one bit per faulted telltale (`TT_*`); bit 14: gauge not updating |
+| 15–0 | bits 0–5: telltale fault (0 turn left, 1 turn right, 2 seat belt, 3 high beam, 4 check engine, 5 brake); bit 13: commanded state invalid; bit 14: gauge not updating |
 
-A commanded state that is itself invalid is logged as a fault but has no
-bit. The object is removed when the monitor exits.
+Every fault sets at least one bit. The object is removed when the monitor exits.
 
 ## What it does on a fault
 

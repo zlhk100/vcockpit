@@ -52,13 +52,15 @@ static void faults(int *failures)
 	uint64_t w = monitor_faults_pack(0xffffffffu, 0xffffffffu);
 	unsigned i;
 
-	expect(failures, w == 0xffffffff0000403fULL, "faults: all fields at their maximum");
+	expect(failures, w == 0xffffffff0000603fULL, "faults: all fields at their maximum");
 	expect(failures, monitor_faults_seq(w) == 0xffffffffu, "faults: seq");
-	expect(failures, monitor_faults_mask(w) == 0x403fu, "faults: mask");
+	expect(failures, monitor_faults_mask(w) == 0x603fu, "faults: mask");
+	expect(failures, monitor_faults_mask(monitor_faults_pack(1u, MONITOR_FAULT_COMMANDED_INVALID)) ==
+	       0x2000u, "faults: commanded state invalid");
 	expect(failures, monitor_faults_pack(1u, 0u) == 0x0000000100000000ULL, "faults: none");
 	expect(failures, monitor_faults_pack(0u, 0u) == 0u, "faults: zero");
 	for (i = 0; i < 32u; i++) {
-		unsigned want = (1u << i) & 0x403fu;
+		unsigned want = (1u << i) & 0x603fu;
 
 		expect(failures, monitor_faults_pack(0u, 1u << i) == want, "faults: each bit");
 	}

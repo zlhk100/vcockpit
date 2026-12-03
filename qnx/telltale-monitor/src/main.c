@@ -167,6 +167,27 @@ static unsigned compare_cycle(struct comparison *c, unsigned commanded,
 	return newly;
 }
 
+/* A fault to latch: its kind and, for FAULT_TELLTALES, the TT_* bits. */
+enum fault_kind { FAULT_TELLTALES, FAULT_COMMANDED_INVALID, FAULT_NOT_UPDATING };
+
+struct fault {
+	enum fault_kind kind;
+	unsigned telltales;
+};
+
+/* The bits fault f sets in the published fault mask. */
+static unsigned fault_bits(const struct fault *f)
+{
+	switch (f->kind) {
+	case FAULT_COMMANDED_INVALID:
+		return MONITOR_FAULT_COMMANDED_INVALID;
+	case FAULT_NOT_UPDATING:
+		return MONITOR_FAULT_NOT_UPDATING;
+	default:
+		return f->telltales & TT_ALL;
+	}
+}
+
 static const char *displayed_name(enum displayed d)
 {
 	switch (d) {
@@ -927,11 +948,13 @@ struct monitor_state {
 	struct fault_word *fw;
 };
 
-/* Enter the fault state: stop checking, show the overlay. A failure to
+/* Latch fault f and enter the fault state: publish it, stop checking, show
+ * the overlay. A failure to
  * show the overlay is reported; the fault log lines already stand, so the
  * monitor stays in the fault state rather than exiting. */
-static void fault_enter(struct screen_objs *so, struct monitor_state *ms)
+static void fault_enter(struct screen_objs *so, struct monitor_state *ms, const struct fault *f)
 {
+	ms->fw->mask |= fault_bits(f);
 	ms->fault_state = 1;
 	fault_word_publish(ms->fw);
 	if (overlay_show(so) == 0)
@@ -947,6 +970,7 @@ static void react(struct screen_objs *so, struct monitor_state *ms, unsigned new
 {
 	unsigned commanded = telltale_state_bits(w);
 	uint32_t t_ms = telltale_state_t_ms(w);
+	const struct fault f = { FAULT_TELLTALES, newly };
 	size_t i;
 
 	for (i = 0; i < TELLTALE_COUNT; i++) {
@@ -959,9 +983,8 @@ static void react(struct screen_objs *so, struct monitor_state *ms, unsigned new
 			(unsigned)t_ms);
 		cs->faults++;
 	}
-	ms->fw->mask |= newly;
 	if (newly)
-		fault_enter(so, ms);
+		fault_enter(so, ms, &f);
 }
 
 /* --log-checks: one line for the check of word w. */
@@ -1000,17 +1023,16 @@ static void check_once(struct screen_objs *so, const struct state_view *sv,
 		ms->t_seq_change = t_now;
 	} else if (t_now - ms->t_seq_change >= STALE_NS) {
 		cs->faults++;
-		ms->fw->mask |= MONITOR_FAULT_NOT_UPDATING;
 		log_out("telltale-monitor: FAULT gauge not updating seq=%u t=%u\n",
 			(unsigned)seq, (unsigned)t_ms);
-		fault_enter(so, ms);
+		fault_enter(so, ms, &(const struct fault){ FAULT_NOT_UPDATING, 0u });
 		return;
 	}
 	if ((bits & ~COMMANDED_ALL) != 0u) {
 		cs->faults++;
 		log_out("telltale-monitor: FAULT commanded state invalid bits=0x%04x t=%u\n",
 			bits, (unsigned)t_ms);
-		fault_enter(so, ms);
+		fault_enter(so, ms, &(const struct fault){ FAULT_COMMANDED_INVALID, 0u });
 		return;
 	}
 
@@ -1326,6 +1348,23 @@ int main(void)
 		       "brake dim: debouncing");
 	expect(&failures, cycle(&c, img, &g, TT_BRAKE | TT_STATUS_SIGNALS_LOST) == TT_BRAKE,
 	       "brake dim: fault, signals lost is not one");
+
+	/* Each fault kind sets its bit in the published mask */
+	for (i = 0; i < TELLTALE_COUNT; i++) {
+		const struct fault f = { FAULT_TELLTALES, telltale_table[i].bit };
+
+		expect(&failures, monitor_faults_mask(monitor_faults_pack(1u, fault_bits(&f))) ==
+		       telltale_table[i].bit, "fault bit: telltale");
+	}
+	{
+		const struct fault invalid = { FAULT_COMMANDED_INVALID, 0u };
+		const struct fault stopped = { FAULT_NOT_UPDATING, 0u };
+
+		expect(&failures, monitor_faults_mask(monitor_faults_pack(1u, fault_bits(&invalid))) ==
+		       0x2000u, "fault bit: commanded state invalid");
+		expect(&failures, monitor_faults_mask(monitor_faults_pack(1u, fault_bits(&stopped))) ==
+		       0x4000u, "fault bit: not updating");
+	}
 
 	/* Shared word */
 	expect(&failures, telltale_state_seq(telltale_state_pack(7u, 70000u, TT_ALL | 0x100u)) == 7u,

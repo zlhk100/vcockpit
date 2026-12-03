@@ -11,8 +11,12 @@
  *
  *   bits 63..32  seq       +1 per publish, never 0 once published
  *   bits 31..16  reserved  0
- *   bits 15..0   mask      TT_* bit of each faulted telltale, and
- *                          MONITOR_FAULT_NOT_UPDATING
+ *   bits 15..0   mask      bits 0..5   the TT_* bit of each faulted telltale:
+ *                                      0 turn left, 1 turn right, 2 seat belt,
+ *                                      3 high beam, 4 check engine, 5 brake
+ *                          bit 13      commanded state invalid
+ *                          bit 14      gauge not updating
+ *                          other bits  0
  *
  * Everything here is a macro or a static inline function.
  */
@@ -26,8 +30,10 @@
 #define MONITOR_FAULTS_SHM_NAME "/vcockpit-monitor-faults"
 #define MONITOR_FAULTS_SHM_SIZE 4096u
 
-#define MONITOR_FAULT_NOT_UPDATING (1u << 14)
-#define MONITOR_FAULTS_ALL         (TT_ALL | MONITOR_FAULT_NOT_UPDATING)
+#define MONITOR_FAULT_COMMANDED_INVALID (1u << 13)
+#define MONITOR_FAULT_NOT_UPDATING      (1u << 14)
+#define MONITOR_FAULTS_ALL              (TT_ALL | MONITOR_FAULT_COMMANDED_INVALID | \
+					 MONITOR_FAULT_NOT_UPDATING)
 
 /* The word packed from seq and mask (only MONITOR_FAULTS_ALL bits are
  * kept). Cannot fail. */
