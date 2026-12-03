@@ -39,6 +39,6 @@ CM_ BO_ 768 "One step command from the host to the vECU.";
 CM_ BO_ 320 "Fault reported by the cockpit display monitor.";
 CM_ SG_ 272 TurnLampLeft "Lamp output: toggles at 1.5 Hz while indicating.";
 CM_ SG_ 768 StepValue "Speed in 0.01 km/h (0 to 25000), or 0 or 1 for the other signals.";
-CM_ SG_ 320 FaultMask "Bit i: telltale i. Bit 14: the gauge is not updating.";
+CM_ SG_ 320 FaultMask "Bits 0-5: telltale fault (0 turn left, 1 turn right, 2 seat belt, 3 high beam, 4 check engine, 5 brake). Bit 13: commanded state invalid. Bit 14: the gauge is not updating.";
 VAL_ 768 StepCmd 1 "set one signal" 2 "resume the scenario" ;
 VAL_ 768 StepSignal 1 "speed" 2 "turn left" 3 "turn right" 4 "parking brake" 5 "fluid low" ;

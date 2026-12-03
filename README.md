@@ -65,7 +65,8 @@ does not take the hypervisor down with it.
 | [`qnx/`](qnx/) | Programs for the QNX guest: [`cluster-gauge`](qnx/cluster-gauge/), an instrument cluster drawn with Screen and OpenGL ES 2 (C, QNX SDP 8.0) |
 | [`qnx/telltale-monitor/`](qnx/telltale-monitor/) | `telltale-monitor`: checks the telltales on the composed display against the state the gauge commands, and posts a warning on a mismatch (C, QNX SDP 8.0) |
 | [`qnx/vcockpit-state/`](qnx/vcockpit-state/) | `vcockpit-state`: prints the telltale state the gauge commands, the vehicle signals it reads and the monitor's faults, once or sampled to a file (C, QNX SDP 8.0) |
-| [`vecu/`](vecu/) | Virtual chassis ECU: a Zephyr program in QEMU that sends vehicle signals on a Linux virtual CAN bus, and `vecu-step`, a host tool that steps them. Not yet connected to the cockpit |
+| [`qnx/vehicle-receiver/`](qnx/vehicle-receiver/) | `vehicle-receiver`: receives vehicle signals from the host over UDP, checks every field, marks stale signals and publishes them for the gauge; reports the monitor's faults back to the host (C, QNX SDP 8.0) |
+| [`vecu/`](vecu/) | Virtual chassis ECU: a Zephyr program in QEMU that sends vehicle signals on a Linux virtual CAN bus, and `vecu-step`, a host tool that steps them. `forwarder/` carries its signals from the Kuksa Databroker to the QNX guest |
 | [`docs/`](docs/) | [Codelab: QNX 8.0 graphics from QEMU into a Wayland compositor](docs/codelab.md), [architecture](docs/architecture.md), [running the proxy](docs/running-the-proxy.md), [QNX guest setup](docs/qnx-guest.md), [pitfalls and fixes](docs/findings.md), [roadmap](docs/roadmap.md) |
 | [`docs/coding-standard.md`](docs/coding-standard.md) | C coding standard for code vcockpit owns, and the `make check` gate that enforces it |
 

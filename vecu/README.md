@@ -14,7 +14,9 @@ The vECU (virtual ECU) plays a 60 second drive and repeats it. A host tool,
 `vecu-step`, can set one signal at a time. The vECU also logs fault notices
 that it receives from the cockpit.
 
-It runs on its own. Nothing in the cockpit reads its signals yet.
+With the Kuksa CAN provider and Databroker, the [forwarder](forwarder/README.md) and the QNX
+[vehicle receiver](../qnx/vehicle-receiver/README.md), its signals drive the cluster. `vcockpit.sh` does not start
+them yet; their READMEs give the order to start them by hand.
 
 | Path | Contents |
 |---|---|
@@ -30,7 +32,7 @@ It runs on its own. Nothing in the cockpit reads its signals yet.
 | 0x110 | from the vECU | left and right turn lamp | every 100 ms and on a change |
 | 0x120 | from the vECU | parking brake, low brake fluid | every 100 ms and on a change |
 | 0x300 | to the vECU | step command | once for each step |
-| 0x140 | to the vECU | cockpit fault notice | by whatever reports the fault |
+| 0x140 | to the vECU | cockpit fault notice (bits 0-5 telltale, 13 commanded state invalid, 14 gauge not updating) | by whatever reports the fault |
 
 ## Build and run
 
