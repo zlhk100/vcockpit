@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 Lei Zhou
  *
- * cluster-gauge: scripted drive cycle. The state shown at time t is a pure
- * function of t; no platform dependency.
+ * cluster-gauge: scripted drive cycle, and the state the gauge shows. The
+ * drive cycle's state at time t is a pure function of t; no platform
+ * dependency.
  */
 #ifndef CLUSTER_GAUGE_DRIVE_CYCLE_H
 #define CLUSTER_GAUGE_DRIVE_CYCLE_H
@@ -13,19 +14,26 @@
 #define DRIVE_CYCLE_PERIOD_S  60.0
 #define SPEED_MAX_KMH        200.0f
 #define RPM_MAX             7000.0f
+#define BULB_CHECK_S           2.0	/* every telltale on from start until then */
 
 struct gauge_state {
 	float speed_kmh;
 	float rpm;
-	unsigned telltales;
+	unsigned telltales;	/* TT_* bits */
+	unsigned speed_valid;	/* 0: the speed is not known (digits show ---) */
+	unsigned signals_lost;	/* 1: vehicle signals lost */
 	unsigned paused;	/* 1: drive cycle paused (pause glyph shown); set by the
 				 * frame loop, not by drive_cycle_state() */
 };
 
 /* State at t seconds after start (t >= 0). The same t always gives the
- * same state. Sets speed_kmh, rpm and telltales; does not touch paused.
+ * same state. Sets every field except paused, which it does not touch.
  * Cannot fail. */
 void drive_cycle_state(double t, struct gauge_state *s);
+
+/* The RPM shown at speed v km/h: follows speed within a gear band
+ * (cosmetic), 0..RPM_MAX. Cannot fail. */
+float drive_cycle_rpm(float v);
 
 /* Pause control of the drive-cycle clock. Its owner (the frame loop) keeps
  * it as an automatic object and passes it to the functions below; nothing

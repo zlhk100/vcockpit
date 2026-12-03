@@ -24,7 +24,6 @@
 
 #include "drive_cycle.h"
 
-#define BULB_CHECK_S   2.0
 #define SEATBELT_S     5.0
 #define BLINK_HZ       1.5
 
@@ -72,6 +71,11 @@ static float rpm_for_speed(float v)
 	return 1200.0f + 2800.0f * (v - gear_lo[g]) / (gear_hi[g] - gear_lo[g]);
 }
 
+float drive_cycle_rpm(float v)
+{
+	return clampf(rpm_for_speed(v), 0.0f, RPM_MAX);
+}
+
 void drive_cycle_state(double t, struct gauge_state *s)
 {
 	double tl;
@@ -92,7 +96,9 @@ void drive_cycle_state(double t, struct gauge_state *s)
 	f = (float)((tl - seg->t_start) / (seg->t_end - seg->t_start));
 	s->speed_kmh = clampf(seg->v_start + (seg->v_end - seg->v_start) * f,
 			      0.0f, SPEED_MAX_KMH);
-	s->rpm = clampf(rpm_for_speed(s->speed_kmh), 0.0f, RPM_MAX);
+	s->rpm = drive_cycle_rpm(s->speed_kmh);
+	s->speed_valid = 1u;
+	s->signals_lost = 0u;
 
 	s->telltales = seg->telltales & (TT_HIGH_BEAM | TT_BRAKE);
 	if (seg->telltales & (TT_TURN_LEFT | TT_TURN_RIGHT)) {

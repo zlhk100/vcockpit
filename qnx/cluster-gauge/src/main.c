@@ -23,6 +23,13 @@
  * drive cycle and before rendering; main unlinks the object at exit.
  * struct publisher lives on main's stack.
  *
+ * Vehicle signals (--source vehicle or auto): main owns struct
+ * vehicle_input, the read-only mapping of the vehicle-state object
+ * (vehicle_state.h) and what was last seen in it. The frame loop loads the
+ * word once per frame and shows vehicle_map() of it. While there is no
+ * live word the loop looks for the object every 100 ms; the gauge opens no
+ * socket and reads no bus.
+ *
  * Fault injection (FAULT_INJECTION=1 builds only, absent from the default
  * build): --inject-telltale-fault <name>@<seconds> draws telltale <name>
  * inverted from that time on, while the published state stays correct.
@@ -41,6 +48,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -51,6 +59,8 @@
 
 #include "drive_cycle.h"
 #include "render.h"
+#include "vehicle_map.h"
+#include "vehicle_state.h"
 
 #ifndef CLUSTER_GAUGE_VERSION
 #define CLUSTER_GAUGE_VERSION "unknown"
@@ -61,6 +71,8 @@
 #define OVERRUN_S (2.0 * FRAME_BUDGET_S)
 #define MAX_EVENTS_PER_FRAME 64
 #define MAX_EGL_CONFIGS 256
+#define VEHICLE_RETRY_S 0.1	/* look for the vehicle-state object this often */
+#define AUTO_LIMIT_S 10.0	/* --source auto decides by then */
 
 #define EXIT_USAGE 2
 
@@ -89,7 +101,10 @@ struct fault_injection {
 };
 #endif
 
+enum source { SOURCE_DRIVE_CYCLE, SOURCE_VEHICLE, SOURCE_AUTO };
+
 struct options {
+	enum source source;
 	double limit_s;		/* 0: run until stopped */
 	int priority;
 	int set_priority;	/* 1: --priority given */
@@ -103,6 +118,18 @@ struct publisher {
 	void *map;		/* the mapping; NULL: not mapped */
 	_Atomic uint64_t *word;	/* the word at the start of the mapping */
 	uint32_t seq;		/* seq of the last published word */
+};
+
+/* The vehicle-state input: the read-only mapping of the shared object and
+ * what was last seen in its word. Times are seconds since the gauge
+ * started. */
+struct vehicle_input {
+	void *map;			/* NULL: not mapped; mapped PROT_READ */
+	const _Atomic uint64_t *word;
+	uint32_t last_seq;		/* 0: no published word seen yet */
+	double t_change;		/* when last_seq was first seen */
+	double t_retry;			/* when to look for the object next */
+	int error_logged;		/* an open error other than "absent" was reported */
 };
 
 enum stop_reason { STOP_SECONDS, STOP_SIGINT, STOP_SIGTERM, STOP_CLOSE, STOP_ERROR };
@@ -164,7 +191,9 @@ static void usage(FILE *f, const char *argv0)
 {
 	/* usage text; nothing to do if the write fails */
 	(void)fprintf(f,
-		      "usage: %s [--seconds N] [--priority N] [--help] [--version]\n"
+		      "usage: %s [--source S] [--seconds N] [--priority N] [--help] [--version]\n"
+		      "  --source S    drive-cycle (default), vehicle (the vehicle-state object) or\n"
+		      "                auto (vehicle if the object appears within 10 s)\n"
 		      "  --seconds N   exit with status 0 after N seconds (N finite, > 0)\n"
 		      "  --priority N  run at SCHED_RR priority N (default: inherited)\n",
 		      argv0);
@@ -226,6 +255,32 @@ static int parse_fault(const char *s, struct fault_injection *fi)
 }
 #endif
 
+static const char *source_name(enum source s)
+{
+	switch (s) {
+	case SOURCE_VEHICLE:
+		return "vehicle";
+	case SOURCE_AUTO:
+		return "auto";
+	default:
+		return "drive-cycle";
+	}
+}
+
+static int parse_source(const char *s, enum source *out_src)
+{
+	static const enum source all[] = { SOURCE_DRIVE_CYCLE, SOURCE_VEHICLE, SOURCE_AUTO };
+	size_t i;
+
+	for (i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
+		if (strcmp(s, source_name(all[i])) == 0) {
+			*out_src = all[i];
+			return 0;
+		}
+	}
+	return -1;
+}
+
 /* A decimal int. Whether the priority is valid is decided by the OS. */
 static int parse_int(const char *s, int *out_i)
 {
@@ -246,6 +301,7 @@ static enum args_result parse_args(int argc, char **argv, struct options *o)
 {
 	int i;
 
+	o->source = SOURCE_DRIVE_CYCLE;
 	o->limit_s = 0.0;
 	o->priority = 0;
 	o->set_priority = 0;
@@ -260,6 +316,9 @@ static enum args_result parse_args(int argc, char **argv, struct options *o)
 		} else if (strcmp(argv[i], "--version") == 0) {
 			log_out("cluster-gauge %s\n", CLUSTER_GAUGE_VERSION);
 			return ARGS_DONE;
+		} else if (strcmp(argv[i], "--source") == 0 && i + 1 < argc) {
+			if (parse_source(argv[++i], &o->source) != 0)
+				return ARGS_BAD;
 		} else if (strcmp(argv[i], "--seconds") == 0 && i + 1 < argc) {
 			if (parse_seconds(argv[++i], &o->limit_s) != 0)
 				return ARGS_BAD;
@@ -654,11 +713,12 @@ static int publish_open(struct publisher *pb)
 static void publish_frame(struct publisher *pb, double t, const struct gauge_state *st)
 {
 	uint32_t t_ms = (uint32_t)fmod(t * 1000.0, 65536.0);
+	unsigned bits = st->telltales | (st->signals_lost ? TT_STATUS_SIGNALS_LOST : 0u);
 
 	pb->seq++;
 	if (pb->seq == 0u)
 		pb->seq = 1u;	/* 0 means "nothing published" */
-	atomic_store_explicit(pb->word, telltale_state_pack(pb->seq, t_ms, st->telltales),
+	atomic_store_explicit(pb->word, telltale_state_pack(pb->seq, t_ms, bits),
 			      memory_order_release);
 }
 
@@ -688,7 +748,169 @@ static int __attribute__((noinline)) fault_injection_apply(const struct fault_in
 }
 #endif
 
+/* ---- vehicle signals ---- */
+
+static void vehicle_input_init(struct vehicle_input *vi)
+{
+	memset(vi, 0, sizeof(*vi));
+	vi->map = NULL;
+	vi->word = NULL;
+}
+
+static void vehicle_input_close(struct vehicle_input *vi)
+{
+	if (vi->map == NULL)
+		return;
+	/* nothing further to release if this fails */
+	(void)munmap(vi->map, VEHICLE_STATE_SHM_SIZE);
+	vi->map = NULL;
+	vi->word = NULL;
+}
+
+/* Report the first failure of an open attempt. It is not fatal: the
+ * attempt is repeated and the gauge shows "signals lost" meanwhile. */
+static void vehicle_input_error(struct vehicle_input *vi, const char *call)
+{
+	if (!vi->error_logged)
+		fail_errno(call);
+	vi->error_logged = 1;
+}
+
+/* Try once to map the object read-only, replacing the mapping held.
+ * Returns 1 when mapped, 0 when there is no usable object. Never blocks. */
+static int vehicle_input_open(struct vehicle_input *vi)
+{
+	struct stat st;
+	void *m;
+	int fd = shm_open(VEHICLE_STATE_SHM_NAME, O_RDONLY, 0);
+
+	vehicle_input_close(vi);
+	if (fd < 0) {
+		if (errno != ENOENT)
+			vehicle_input_error(vi, "shm_open(" VEHICLE_STATE_SHM_NAME ", O_RDONLY)");
+		return 0;
+	}
+	if (fstat(fd, &st) != 0) {
+		vehicle_input_error(vi, "fstat(" VEHICLE_STATE_SHM_NAME ")");
+		/* failure path: nothing further to release if close fails */
+		(void)close(fd);
+		return 0;
+	}
+	if (st.st_size < (off_t)VEHICLE_STATE_SHM_SIZE) {
+		/* created but not yet sized; as above */
+		(void)close(fd);
+		return 0;
+	}
+	m = mmap(NULL, VEHICLE_STATE_SHM_SIZE, PROT_READ, MAP_SHARED, fd, 0);
+	if (m == MAP_FAILED) {
+		vehicle_input_error(vi, "mmap(" VEHICLE_STATE_SHM_NAME ", PROT_READ)");
+		/* failure path, as above */
+		(void)close(fd);
+		return 0;
+	}
+	/* the mapping stays valid without the descriptor; a failed close
+	 * leaks one descriptor and changes nothing else */
+	(void)close(fd);
+	vi->map = m;
+	vi->word = m;
+	return 1;
+}
+
+/* The word for the frame at t seconds after start. */
+static struct vehicle_reading vehicle_input_read(struct vehicle_input *vi, double t)
+{
+	struct vehicle_reading in = { 0u, 0u, 0.0, t };
+	uint32_t seq;
+
+	if (vi->word != NULL)
+		in.word = atomic_load_explicit(vi->word, memory_order_acquire);
+	seq = vehicle_state_seq(in.word);
+	if (seq != 0u && seq != vi->last_seq) {
+		vi->last_seq = seq;
+		vi->t_change = t;
+	}
+	in.present = seq != 0u;
+	in.age_ms = (t - vi->t_change) * 1000.0;
+	return in;
+}
+
 /* ---- frame loop ---- */
+
+/* Where the frames' state comes from, kept by the frame loop. */
+struct frame_source {
+	enum source source;		/* SOURCE_AUTO: not decided yet */
+	struct vehicle_input *vi;
+	struct drive_cycle_pause pause;
+	int vehicle_started;		/* a frame was shown in vehicle mode */
+	unsigned commanded;		/* telltale bits last logged */
+	unsigned lost;			/* signals_lost last logged */
+};
+
+/* t in whole milliseconds, for log lines. */
+static unsigned long ms_of(double t)
+{
+	return (unsigned long)(t * 1000.0);
+}
+
+/* --source auto: look for the object until AUTO_LIMIT_S, then decide. The
+ * choice holds for the rest of the run. */
+static void auto_choose(struct frame_source *fr, double t)
+{
+	if (t < fr->vi->t_retry)
+		return;
+	fr->vi->t_retry = t + VEHICLE_RETRY_S;
+	if (t < AUTO_LIMIT_S && vehicle_input_open(fr->vi)) {
+		fr->source = SOURCE_VEHICLE;
+		drive_cycle_pause_init(&fr->pause);
+		log_out("cluster-gauge: source vehicle (auto) t=%lu\n", ms_of(t));
+	} else if (t >= AUTO_LIMIT_S) {
+		fr->source = SOURCE_DRIVE_CYCLE;
+		log_out("cluster-gauge: source drive-cycle (auto, no vehicle state) t=%lu\n", ms_of(t));
+	}
+}
+
+/* Vehicle mode: the state for the frame at req.at_s; logs its changes. */
+static void vehicle_frame(struct frame_source *fr, struct drive_cycle_toggles req,
+			  struct gauge_state *st)
+{
+	const double t = req.at_s;
+	struct vehicle_reading in;
+	unsigned i;
+
+	for (i = 0; i < req.count; i++)
+		log_out("cluster-gauge: pause request ignored in vehicle mode t=%lu\n", ms_of(t));
+	if ((!fr->vehicle_started || fr->lost) && t >= fr->vi->t_retry) {
+		fr->vi->t_retry = t + VEHICLE_RETRY_S;
+		/* the result is in vi: without an object the word is missing */
+		(void)vehicle_input_open(fr->vi);
+	}
+	in = vehicle_input_read(fr->vi, t);
+	vehicle_map(&in, st);
+	if (!fr->vehicle_started || st->signals_lost != fr->lost)
+		log_out("cluster-gauge: vehicle signals %s t=%lu\n",
+			st->signals_lost ? "lost" : "valid", ms_of(t));
+	if (!fr->vehicle_started || st->telltales != fr->commanded)
+		log_out("cluster-gauge: commanded 0x%04x t=%lu\n", st->telltales, ms_of(t));
+	fr->vehicle_started = 1;
+	fr->lost = st->signals_lost;
+	fr->commanded = st->telltales;
+}
+
+/* Drive-cycle mode: the state for the frame at req.at_s. */
+static void drive_cycle_frame(struct frame_source *fr, struct drive_cycle_toggles req,
+			      struct gauge_state *st)
+{
+	if (drive_cycle_pause_apply(&fr->pause, req)) {
+		if (fr->pause.paused)
+			log_out("cluster-gauge: drive cycle paused at t=%.3f s\n",
+				drive_cycle_pause_time(&fr->pause, req.at_s));
+		else
+			log_out("cluster-gauge: drive cycle resumed, paused %.3f s\n",
+				req.at_s - fr->pause.pause_started_s);
+	}
+	drive_cycle_state(drive_cycle_pause_time(&fr->pause, req.at_s), st);
+	st->paused = fr->pause.paused;
+}
 
 struct frame_stats {
 	unsigned long frames;
@@ -714,21 +936,24 @@ static const char *stop_name(enum stop_reason why)
 }
 
 static enum stop_reason run(struct platform *p, struct renderer *r, struct publisher *pb,
-			    const struct options *o, const sigset_t *sigs, struct frame_stats *fs)
+			    struct vehicle_input *vi, const struct options *o,
+			    const sigset_t *sigs, struct frame_stats *fs)
 {
 	double t0 = now_s();
 	double t_prev = t0, t_fps = t0;
-	struct drive_cycle_pause pause;
+	struct frame_source fr;
 	int buttons_prev = 0;
 #ifdef FAULT_INJECTION
 	int injecting = 0;
 #endif
 
-	drive_cycle_pause_init(&pause);
+	memset(&fr, 0, sizeof(fr));
+	fr.source = o->source;
+	fr.vi = vi;
+	drive_cycle_pause_init(&fr.pause);
 	for (;;) {
 		double t = now_s();
 		double dt = t - t_prev;
-		double t_cycle;
 		struct gauge_state st;
 		size_t dropped;
 		struct drive_cycle_toggles req;
@@ -759,17 +984,12 @@ static enum stop_reason run(struct platform *p, struct renderer *r, struct publi
 			return STOP_SECONDS;
 
 		req = (struct drive_cycle_toggles){ toggles, t - t0 };
-		if (drive_cycle_pause_apply(&pause, req)) {
-			if (pause.paused)
-				log_out("cluster-gauge: drive cycle paused at t=%.3f s\n",
-					drive_cycle_pause_time(&pause, t - t0));
-			else
-				log_out("cluster-gauge: drive cycle resumed, paused %.3f s\n",
-					t - t0 - pause.pause_started_s);
-		}
-		t_cycle = drive_cycle_pause_time(&pause, t - t0);
-		drive_cycle_state(t_cycle, &st);
-		st.paused = pause.paused;
+		if (fr.source == SOURCE_AUTO)
+			auto_choose(&fr, req.at_s);
+		if (fr.source == SOURCE_VEHICLE)
+			vehicle_frame(&fr, req, &st);
+		else
+			drive_cycle_frame(&fr, req, &st);
 		publish_frame(pb, t - t0, &st);
 #ifdef FAULT_INJECTION
 		if (fault_injection_apply(&o->fault, t - t0, &st) && !injecting) {
@@ -808,6 +1028,7 @@ int main(int argc, char **argv)
 	static struct renderer renderer;
 	struct platform p;
 	struct publisher pb;
+	struct vehicle_input vi;
 	struct options opt;
 	struct frame_stats fs = { 0, 0, 0.0, 0.0 };
 	struct render_viewport vp;
@@ -849,10 +1070,11 @@ int main(int argc, char **argv)
 	if (mlock_rc != 0)
 		mlock_errno = errno;
 
-	log_out("cluster-gauge %s: %dx%d, %s priority %d (%s), mlockall %s%s\n",
+	log_out("cluster-gauge %s: %dx%d, %s priority %d (%s), mlockall %s%s, source %s\n",
 	    CLUSTER_GAUGE_VERSION, p.width, p.height, policy_name(si.policy), si.priority,
 	    opt.set_priority ? "set by --priority" : "inherited",
-	    mlock_rc == 0 ? "ok" : "failed: ", mlock_rc == 0 ? "" : strerror(mlock_errno));
+	    mlock_rc == 0 ? "ok" : "failed: ", mlock_rc == 0 ? "" : strerror(mlock_errno),
+	    source_name(opt.source));
 	log_out("cluster-gauge: publishing telltale state to %s\n", TELLTALE_STATE_SHM_NAME);
 #ifdef FAULT_INJECTION
 	if (opt.fault.tt != NULL)
@@ -862,8 +1084,10 @@ int main(int argc, char **argv)
 		log_out("cluster-gauge: FAULT INJECTION BUILD: no fault requested\n");
 #endif
 
-	why = run(&p, &renderer, &pb, &opt, &sigs, &fs);
+	vehicle_input_init(&vi);
+	why = run(&p, &renderer, &pb, &vi, &opt, &sigs, &fs);
 
+	vehicle_input_close(&vi);
 	publish_close(&pb);
 	render_shutdown(&renderer);
 	platform_shutdown(&p);

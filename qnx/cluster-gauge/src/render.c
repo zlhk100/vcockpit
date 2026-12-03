@@ -42,6 +42,8 @@
 #define RPM_REDLINE  6000.0f
 #define RPM_TICKS     7
 
+#define SEG_DASH 0x40u	/* the middle segment alone */
+
 /* Pause glyph: two vertical bars inside the layout box (610, 630, 60, 60),
  * clear of every telltale box (y 30-110) and kept above the RPM bar
  * (y >= 660): bars 14 x 24 px at y 632-656, 10 px apart, centred on x 640. */
@@ -222,7 +224,8 @@ static void segments(struct renderer *r, const struct seven_seg *g, unsigned mas
 	if (mask & 0x40) rect(r, (struct box){ x + t, y + h2 - 0.5f * t, w - 2.0f * t, t }); /* g */
 }
 
-/* Three-digit number centred at pos.x, top at pos.y; leading zeros blank. */
+/* Three-digit number centred at pos.x, top at pos.y; leading zeros blank.
+ * A negative value shows three dashes. */
 static void number3(struct renderer *r, struct vec2 pos, int value)
 {
 	const float w = 52.0f, h = 92.0f, t = 11.0f, gap = 14.0f;
@@ -230,13 +233,17 @@ static void number3(struct renderer *r, struct vec2 pos, int value)
 	unsigned masks[3];
 	size_t i;
 
-	if (value < 0)
-		value = 0;
 	if (value > 999)
 		value = 999;
-	masks[0] = value >= 100 ? seg_digits[value / 100] : 0u;
-	masks[1] = value >= 10 ? seg_digits[(value / 10) % 10] : 0u;
-	masks[2] = seg_digits[value % 10];
+	if (value < 0) {
+		masks[0] = SEG_DASH;
+		masks[1] = SEG_DASH;
+		masks[2] = SEG_DASH;
+	} else {
+		masks[0] = value >= 100 ? seg_digits[value / 100] : 0u;
+		masks[1] = value >= 10 ? seg_digits[(value / 10) % 10] : 0u;
+		masks[2] = seg_digits[value % 10];
+	}
 
 	for (i = 0; i < 3; i++) {
 		const struct seven_seg g = { { x0 + (float)i * (w + gap), pos.y, w, h }, t };
@@ -534,7 +541,8 @@ size_t render_frame(struct renderer *r, const struct gauge_state *s)
 	glClear(GL_COLOR_BUFFER_BIT);
 
 	speedometer(r, s->speed_kmh);
-	number3(r, (struct vec2){ SPD_CX, SPD_CY + 70.0f }, (int)(s->speed_kmh + 0.5f));
+	number3(r, (struct vec2){ SPD_CX, SPD_CY + 70.0f },
+		s->speed_valid ? (int)(s->speed_kmh + 0.5f) : -1);
 	rpm_bar(r, s->rpm);
 	telltales(r, s->telltales);
 	if (s->paused)

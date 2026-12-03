@@ -7,8 +7,8 @@
 # Targets:
 #   all        the program, build/cluster-gauge (warnings are errors)
 #   check      the coding-standard gate (docs/coding-standard.md, "Build and analysis")
-#   host-test  the drive-cycle test (T1) and the shared words' test, with the
-#              host compiler
+#   host-test  the drive-cycle (T1), vehicle-map (T16) and shared words' tests,
+#              with the host compiler
 #   install    copy the program to $(DESTDIR)$(BINDIR) (default build/stage/system/bin)
 #   clean
 # Variables:
@@ -47,8 +47,9 @@ LDLIBS   := -lscreen -lEGL -lGLESv2 -lm
 
 BUILD := build
 OBJ   := $(BUILD)/obj
-SRCS  := src/main.c src/render.c src/drive_cycle.c
-HDRS  := src/render.h src/drive_cycle.h $(COMMON)/telltale_layout.h
+SRCS  := src/main.c src/render.c src/drive_cycle.c src/vehicle_map.c
+HDRS  := src/render.h src/drive_cycle.h src/vehicle_map.h $(COMMON)/telltale_layout.h \
+	 $(COMMON)/vehicle_state.h
 OBJS  := $(patsubst src/%.c,$(OBJ)/%.o,$(SRCS))
 BIN   := $(BUILD)/cluster-gauge
 VERSION_STAMP := $(BUILD)/version.stamp
@@ -57,6 +58,7 @@ HOST_CC     ?= cc
 HOST_CFLAGS := -std=c11 -O2 $(WARNINGS) -I$(COMMON)
 HOST_TEST   := $(BUILD)/host/drive_cycle_test
 WORDS_TEST  := $(BUILD)/host/words_test
+MAP_TEST    := $(BUILD)/host/vehicle_map_test
 
 DESTDIR ?= $(BUILD)/stage
 BINDIR  ?= /system/bin
@@ -102,13 +104,19 @@ $(OBJ) $(BUILD):
 	mkdir -p $@
 
 # Drive cycle test (T1), built and run with the host compiler.
-host-test: $(HOST_TEST) $(WORDS_TEST)
+host-test: $(HOST_TEST) $(WORDS_TEST) $(MAP_TEST)
 	./$(HOST_TEST)
+	./$(MAP_TEST)
 	./$(WORDS_TEST)
 
 $(HOST_TEST): src/drive_cycle.c src/drive_cycle.h $(COMMON)/telltale_layout.h
 	mkdir -p $(dir $@)
 	$(HOST_CC) $(HOST_CFLAGS) -DDRIVE_CYCLE_HOST_TEST -o $@ src/drive_cycle.c -lm
+
+# Vehicle map test (T16).
+$(MAP_TEST): src/vehicle_map.c src/drive_cycle.c $(HDRS)
+	mkdir -p $(dir $@)
+	$(HOST_CC) $(HOST_CFLAGS) -DVEHICLE_MAP_HOST_TEST -o $@ src/vehicle_map.c src/drive_cycle.c -lm
 
 # Pack and unpack of the words the programs share.
 $(WORDS_TEST): test/words_test.c $(COMMON)/telltale_layout.h $(COMMON)/vehicle_state.h \
@@ -127,7 +135,7 @@ check:
 	echo '== check 1/4: QNX build, warnings as errors'; \
 	if $(MAKE) --no-print-directory -k all; then echo 'check 1/4: PASS'; \
 	else echo 'check 1/4: FAIL'; fail=1; fi; \
-	echo '== check 2/4: host test (T1)'; \
+	echo '== check 2/4: host tests (T1, T16, words)'; \
 	if $(MAKE) --no-print-directory host-test; then echo 'check 2/4: PASS'; \
 	else echo 'check 2/4: FAIL'; fail=1; fi; \
 	echo '== check 3/4: static storage (CS-STATE-1), forbidden calls (CS-RT-2, CS-RT-3), fault injection'; \
