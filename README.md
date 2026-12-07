@@ -19,12 +19,22 @@ dma-buf file descriptors, a small proxy process hands them to a host
 compositor as Wayland surfaces, and the compositor places each surface in
 a fixed zone of the dashboard with an explicit stacking order.
 
+The cluster can be driven by a virtual ECU instead of a built-in drive
+cycle. A Zephyr guest sends speed, turn lamps and brake status on a Linux
+virtual CAN bus; Eclipse Kuksa turns the frames into VSS signals; a
+receiver in the QNX guest checks every signal before the gauge shows it,
+and the cluster shows a defined fail-safe state when signals stop. A fault
+the telltale monitor finds is reported back to the ECU on the same bus.
+
 > **Status: work in progress.** A QNX guest and a Debian guest render live
 > side by side in the host compositor, each through its own D-Bus proxy,
 > and the proxies forward keyboard and mouse input to the guest under the
 > pointer. One script, `runbooks/vcockpit.sh`, starts and stops the whole
-> cockpit; the guests start their content at boot. See
-> [docs/running-the-proxy.md](docs/running-the-proxy.md#quick-start) and
+> cockpit; the guests start their content at boot. With
+> `VCOCKPIT_VECU=1` the same script also starts the virtual ECU and its
+> signal path, and the QNX cluster shows the ECU's signals. See
+> [docs/running-the-proxy.md](docs/running-the-proxy.md#quick-start),
+> [vecu/README.md](vecu/README.md#with-the-cockpit) and
 > [docs/roadmap.md](docs/roadmap.md).
 
 ## How it works
@@ -53,6 +63,28 @@ a fixed zone of the dashboard with an explicit stacking order.
 The proxy passes file descriptors, not pixels: it never maps or copies a
 frame. It runs as its own process so that a fault in the display path
 does not take the hypervisor down with it.
+
+Vehicle signals take a separate path into the same QNX guest:
+
+```
+ Zephyr vECU in QEMU (TCG) ─ emulated Kvaser PCI CAN card
+        │ QEMU can-bus ─ can-host-socketcan
+        ▼
+ vcan0 (Linux virtual CAN bus)
+        ▼
+ Kuksa CAN provider ─► Kuksa Databroker (containers, 127.0.0.1 only)
+        ▼
+ forwarder (host) ─ UDP ─► vehicle-receiver (QNX guest)
+        │ shared memory, read-only to the gauge
+        ▼
+ cluster-gauge ─► telltale-monitor ─ fault word ─► back to the vECU as CAN 0x140
+```
+
+The gauge itself opens no socket. The
+[architecture page](docs/architecture.md#vehicle-signals-from-a-virtual-ecu)
+gives the signals and the fail-safe rules, and
+[how a CAN frame leaves a virtual ECU](docs/virtual-can.md) follows one
+frame through QEMU.
 
 ## Repository layout
 
@@ -85,6 +117,11 @@ Everything here has been run on one machine only:
 - QNX SDP 8.0 QEMU target image (QSTI), installed through QNX Software
   Center under your own licence; it is not part of this repository
 - Debian 12 cloud image for the second guest of the reference runbook
+- For the virtual ECU: Zephyr v4.5.0 with Zephyr SDK 1.0.1 (board
+  `qemu_x86`, run under QEMU's instruction emulation); the Linux `vcan`
+  module; Eclipse Kuksa CAN provider 0.5.1 and Databroker 0.7.1, as
+  released, pulled by digest; Python 3.11 or later with `kuksa-client`
+  0.6.0 for the forwarder
 
 Device paths (`/dev/dri/card1`, `/dev/dri/renderD128`) and the default
 locations of QEMU and the QNX image are those of the test machine. The
@@ -105,7 +142,9 @@ The runbook uses `automotive-dash-platform:latest`, the image built
 above; set `DOCKER_IMAGE` to use another tag.
 Then follow [docs/running-the-proxy.md](docs/running-the-proxy.md) to
 start the compositor, a QNX guest with `-display dbus,gl=on`, and the
-proxy.
+proxy. For the virtual ECU, follow
+[vecu/README.md](vecu/README.md#build-and-run), then
+[With the cockpit](vecu/README.md#with-the-cockpit).
 
 ## Related work
 

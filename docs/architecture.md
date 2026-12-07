@@ -46,6 +46,9 @@ started, and what is deliberately left to other layers.
                                         ▼
                          one window on the host desktop (X11)
 
+ Optional, VCOCKPIT_VECU=1: a third guest, a Zephyr virtual ECU with no display, drives cluster-gauge
+   Zephyr vECU ─ vcan0 ─ Kuksa provider and Databroker ─ forwarder ─► vehicle-receiver in the QNX guest
+
  runbooks/vcockpit.sh starts, checks and stops every box above, in order.
 ```
 
