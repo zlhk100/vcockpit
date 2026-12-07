@@ -173,12 +173,21 @@ without it, the image listens on every network interface.
 `VCOCKPIT_VECU=1`, this signal path as well. You need:
 
 - `vcan0`, created as in [Build and run](#build-and-run)
-- both Kuksa images, pulled once by the digests in [Kuksa](#kuksa); the script
-  never pulls them
+- both Kuksa images, pulled once by digest; the script never pulls them:
+
+  ```sh
+  docker pull ghcr.io/eclipse-kuksa/kuksa-databroker:0.7.1@sha256:529d8c6d3cc223362667672978bcb8f92c4d356b25aedd336e7a2e004d7279bd
+  docker pull ghcr.io/eclipse-kuksa/kuksa-can-provider/can-provider:0.5.1@sha256:41f5abffe30be4dd0bf6d82f28ca149d327e2d6de8619b562a12035a30da0c8e
+  ```
 - the vECU, built as in [Build and run](#build-and-run)
 - Python 3.11 or later with `kuksa-client==0.6.0`, named with `VECU_PYTHON`
 - a QNX guest disk with the autostart
   ([the QNX guest](../docs/qnx-guest.md#autostart-overlay))
+- to watch the bus, `candump` from can-utils (`sudo apt install can-utils`)
+- to run commands in the QNX guest, such as pausing the gauge or recording
+  the shared state with [`vcockpit-state`](../qnx/vcockpit-state/README.md#from-the-host-over-ssh),
+  key login over SSH
+  ([command path into the guest](../docs/qnx-guest.md#command-path-into-the-guest))
 
 From the top directory of the repository:
 

@@ -50,15 +50,16 @@ started, and what is deliberately left to other layers.
 ```
 
 Each guest is a separate QEMU process with its own D-Bus bus and its own proxy. Nothing on the display path is
-shared between the two guests except the host compositor and the host GPU.
+shared between the two guests except the host compositor and the host GPU. Optionally a third guest, a virtual ECU
+with no display, drives the cluster with vehicle signals ([below](#vehicle-signals-from-a-virtual-ecu)).
 
 ## Who owns what
 
 | Layer | Component | Owns | vcockpit's part |
 |---|---|---|---|
-| Guest | QNX 8.0 (QNX SDP 8.0 QEMU target image) | Its own windows, composed by QNX Screen into one 1280×720 output | Two programs: `cluster-gauge`, `telltale-monitor` |
+| Guest | QNX 8.0 (QNX SDP 8.0 QEMU target image) | Its own windows, composed by QNX Screen into one 1280×720 output | `cluster-gauge`, `telltale-monitor`; for vehicle signals `vehicle-receiver`, and `vcockpit-state` for inspection |
 | Guest | Debian 12 | Its own X server and applications, one 1920×1080 output | A boot service that starts Xorg and an OpenGL demo client |
-| Virtual machine monitor | QEMU 9.2.4, unmodified upstream release, with KVM | Guest isolation, the virtual GPU, the D-Bus display interface | Command lines only |
+| Virtual machine monitor | QEMU 9.2.4, unmodified upstream release, with KVM for these two guests | Guest isolation, the virtual GPU, the D-Bus display interface | Command lines only |
 | Display bridge | `automotive-dbus-proxy`, one process per VM | Turning each guest scanout into a host Wayland surface; forwarding input back | All of it |
 | Host compositor | Weston 10, IVI shell, COVESA IVI extension 2.3.1, in a container | Placing surfaces in zones with a stacking order | Container image, a background client, an input-focus tool |
 | Operation | `runbooks/vcockpit.sh` | Start, check, stop; one log directory per run | All of it |
@@ -104,7 +105,7 @@ background of its own: without an opaque surface underneath, output areas no gue
 
 The QNX guest starts its cluster programs at boot. `cluster-gauge` draws a speedometer, a tachometer and six telltales
 (turn left, turn right, seat belt, high beam, check engine, brake) with Screen and OpenGL ES 2, driven by a built-in 60-second
-drive cycle. Each frame it publishes the telltale state it commanded as one atomic word in a shared-memory object
+drive cycle or by vehicle signals. Each frame it publishes the telltale state it commanded as one atomic word in a shared-memory object
 that only it can write.
 
 `telltale-monitor` is a separate process. Every 100 ms it reads back the guest's composed display, classifies each
@@ -125,11 +126,71 @@ The cluster code is developed following ASIL-B-oriented practices, with a C codi
 container and its background surface; one D-Bus bus per guest; both QEMUs; both proxies; then placement, input focus
 and a check that both surfaces receive frames. The guests boot from overlay disks with `-snapshot`, so a run never
 changes them, and start their content at boot without a login. Every process logs into a directory per run.
-`status` reports what is running, and `stop` takes everything down in reverse order.
+`status` reports what is running, and `stop` takes everything down in reverse order. With `VCOCKPIT_VECU=1`, `start`
+also brings up the vehicle-signal path: the Kuksa containers and the forwarder before the compositor, the vECU last,
+and it ends only when the cluster shows valid vehicle signals.
+
+## Vehicle signals from a virtual ECU
+
+A cluster is only as useful as the signals that reach it. vcockpit can drive the QNX cluster from a virtual chassis
+ECU, so the path from another ECU's CAN frame to a telltale on screen is built and tested on the same PC as the
+displays. It is opt-in: with `VCOCKPIT_VECU=1`, `runbooks/vcockpit.sh` starts it with the rest of the cockpit; without
+it, the cockpit runs as described above, with the gauge on its built-in drive cycle.
+
+```
+ Zephyr vECU (a third QEMU guest: no display, no network, no disk)
+   │ emulated Kvaser PCI CAN card ─ QEMU can-bus ─ can-host-socketcan
+   ▼
+ vcan0 (Linux virtual CAN bus on the host)
+   │ SocketCAN
+   ▼
+ Eclipse Kuksa CAN provider (container) ── vcockpit's CAN definition and VSS mapping
+   │ gRPC on 127.0.0.1:55555
+   ▼
+ Eclipse Kuksa Databroker (container)
+   │ subscription
+   ▼
+ forwarder (host process) ── UDP to 127.0.0.1:29900 ─ QEMU user-network forward
+   ▼
+ vehicle-receiver (QNX guest) ── checks every field, marks stale signals
+   │ one shared word, read-only to the gauge
+   ▼
+ cluster-gauge ──► telltale-monitor
+
+ Fault notice, the other way:
+ telltale-monitor ─ fault word ─► vehicle-receiver ─ UDP to the host ─► forwarder ─ CAN frame 0x140 ─► vECU log
+```
+
+| Signal (CAN, vcockpit's definition) | VSS name (VSS 6.0, as the Databroker ships it) | Shown as |
+|---|---|---|
+| VehicleSpeed | `Vehicle.Speed` | needle and digits |
+| TurnLampLeft, TurnLampRight | `Vehicle.Body.Lights.DirectionIndicator.Left/Right.IsSignaling` | turn telltales |
+| ParkingBrakeEngaged | `Vehicle.Chassis.ParkingBrake.IsEngaged` | brake warning telltale |
+| BrakeFluidLow | `Vehicle.Chassis.Axle.Row1.Wheel.Left.Brake.IsFluidLevelLow` | brake warning telltale |
+
+QEMU, Zephyr and Kuksa are used as released. vcockpit owns the vECU program, the CAN definition and VSS mapping, the
+forwarder, the receiver and the gauge's vehicle mode. The gauge itself opens no socket: network input stops at the
+receiver, a separate process.
+
+**When signals stop.** A signal not refreshed for 300 ms is not valid. When no signal is valid, or the receiver's word
+stops changing for 500 ms, the cluster shows a defined fail-safe: speed digits `---`, the brake warning lit, the turn
+telltales dark. The monitor logs "vehicle signals lost" but does not count it as a fault, because the display shows
+what was commanded.
+
+**When the cockpit finds a fault**, the monitor's fault word travels back to the vECU as a CAN frame and the vECU logs
+it: the cockpit can tell the signal source what it detected. Nothing in the vECU reacts to it.
+
+**Boundaries of this path.** Every hop runs on one host over loopback or a virtual bus, without authentication: any
+local process can write `vcan0` or send to the forwarder's ports. That is accepted for a single-user development
+host; a vehicle would use authenticated messages (for example SecOC on CAN) and an authenticated transport between
+domains. The vECU runs under QEMU's instruction emulation (TCG), as Zephyr's own QEMU board does; in this setup it
+does not boot under KVM. [How a CAN frame leaves a virtual ECU](virtual-can.md) follows one frame through QEMU to
+`vcan0` and back, and [the vECU's README](../vecu/README.md) covers building, the Kuksa containers and the step
+commands.
 
 ## Boundaries
 
-- **Isolation is the hypervisor's job.** Each guest is a separate QEMU/KVM process; the compositor only arranges
+- **Isolation is the hypervisor's job.** Each guest is a separate QEMU process; the compositor only arranges
   buffers it is given. vcockpit makes no isolation claim beyond what the hypervisor provides, and none for two guests
   sharing one host GPU.
 - **Not a safety-certified design.** The telltale monitor shows the shape of an independent check on what is

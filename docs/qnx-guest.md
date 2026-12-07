@@ -136,10 +136,19 @@ differs in two places:
 - The gauge's line in `post_startup.sh` starts
   `/system/bin/cluster-gauge --inject-on-trigger --source auto`.
 
-Select it with `QNX_DISK`:
+With the vehicle-signal path, select it with `VCOCKPIT_GAUGE`:
 
 ```bash
-QNX_DISK="$QNX_DIR/output/vcockpit-qnx-fi.qcow2" runbooks/vcockpit.sh start
+VCOCKPIT_VECU=1 VCOCKPIT_GAUGE=fault-injection VECU_PYTHON=/path/to/python runbooks/vcockpit.sh start
+```
+
+`VCOCKPIT_GAUGE` takes effect only with `VCOCKPIT_VECU=1`
+([the vECU](../vecu/README.md#with-the-cockpit)). Without the vECU, name the
+disk with `QNX_DISK`. `runbooks/vcockpit.sh` reads `QNX_DIR` as the
+directory that holds the disks, the `output/` directory above:
+
+```bash
+QNX_DISK=~/workspace/qnx8/toolchain/images/qemu/qemu/output/vcockpit-qnx-fi.qcow2 runbooks/vcockpit.sh start
 ```
 
 The gauge's start line then names a version ending in `+fault-injection`.

@@ -153,6 +153,22 @@ telltale-monitor: stopped (SIGTERM): cycles 240, skipped 0, overruns 0, longest 
   from left to right:
   `telltale-monitor: check t=880 seq=55 commanded=0x003f displayed=lit,lit,lit,lit,lit,lit skipped=0`
 
+In the cockpit, the guest starts the monitor at boot without
+`--log-checks`. To get per-check lines, replace it over SSH
+([command path into the guest](../../docs/qnx-guest.md#command-path-into-the-guest))
+and fetch its log later:
+
+```bash
+ssh -p 2223 -i ~/.ssh/your-key root@127.0.0.1 slay -s SIGTERM telltale-monitor
+ssh -p 2223 -i ~/.ssh/your-key root@127.0.0.1 \
+    'telltale-monitor --log-checks > /tmp/monitor.log 2>&1 < /dev/null &'
+ssh -p 2223 -i ~/.ssh/your-key root@127.0.0.1 cat /tmp/monitor.log > monitor.log
+```
+
+The new monitor is then the run's monitor, and it does not write to the
+serial console. Replace it before any fault: after a fault the gauge stays
+paused.
+
 ## Tests
 
 The classification and comparison logic is tested on the host:
