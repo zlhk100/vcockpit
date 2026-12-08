@@ -247,4 +247,6 @@ QEMU and `dbus-daemon` remove their sockets when they exit; `rm -f` covers an in
   keyboard and mouse, and the guests' content starting at boot — see `docs/running-the-proxy.md`.
 - `qnx/telltale-monitor` reads the composed display back with `screen_read_display` and checks it against what the
   gauge commands.
+- With `VCOCKPIT_VECU=1` the same command adds a Zephyr virtual ECU whose CAN signals drive the QNX cluster — see
+  `docs/virtual-ecu.md` for why, and `vecu/README.md` for how.
 - `docs/findings.md` lists every pitfall met on the way.

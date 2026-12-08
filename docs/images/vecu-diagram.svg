@@ -1,0 +1,146 @@
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+<!-- Copyright (C) 2026 Lei Zhou -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 900" width="1400" height="900" font-family="Inter, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f5fae"/></marker>
+    <marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c4600f"/></marker>
+    <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6b7280"/></marker>
+  </defs>
+  <style>
+    .t{font-size:17px;font-weight:600;fill:#111827}
+    .s{font-size:13.5px;fill:#374151}
+    .x{font-size:12.5px;fill:#4b5563}
+    .lb{font-size:13px;font-weight:600}
+    .box{fill:#ffffff;stroke:#9ca3af;stroke-width:1.5}
+    .key{fill:#eef4fc;stroke:#1f5fae;stroke-width:1.8}
+    .qnx{fill:#f5f7fa;stroke:#374151;stroke-width:2}
+    .host{fill:#fbfbfb;stroke:#d1d5db;stroke-width:1.5;stroke-dasharray:6 5}
+    .sig{stroke:#1f5fae;stroke-width:2.6;fill:none}
+    .flt{stroke:#c4600f;stroke-width:2.2;fill:none;stroke-dasharray:7 5}
+    .frm{stroke:#6b7280;stroke-width:2.2;fill:none}
+  </style>
+  <rect width="1400" height="900" fill="#ffffff"/>
+  <text x="40" y="38" font-size="22" font-weight="700" fill="#111827">vcockpit with a virtual ECU: from a CAN frame to a telltale, on one PC</text>
+
+  <rect class="host" x="20" y="58" width="1360" height="824" rx="14"/>
+  <text x="38" y="82" class="x">One Linux PC (host). Every box is a separate process or virtual machine; arrows are the only paths between them, apart from the shared host GPU.</text>
+
+  <!-- vECU -->
+  <rect class="key" x="40" y="110" width="215" height="120" rx="10"/>
+  <text x="56" y="138" class="t">Virtual chassis ECU</text>
+  <text x="56" y="160" class="s">Zephyr RTOS guest in QEMU</text>
+  <text x="56" y="180" class="s">emulated CAN controller</text>
+  <text x="56" y="200" class="s">speed, turn lamps, brake</text>
+  <text x="56" y="220" class="x">no display, no network</text>
+
+  <!-- vcan0 -->
+  <rect class="box" x="300" y="110" width="170" height="120" rx="10"/>
+  <text x="316" y="138" class="t">vcan0</text>
+  <text x="316" y="160" class="s">Linux virtual CAN bus</text>
+  <text x="316" y="180" class="s">(SocketCAN)</text>
+  <text x="316" y="206" class="x">test tools attach here:</text>
+  <text x="316" y="222" class="x">scenario steps, candump</text>
+
+  <!-- Kuksa -->
+  <rect class="box" x="515" y="96" width="330" height="148" rx="10"/>
+  <text x="531" y="118" class="t">Eclipse Kuksa (as released)</text>
+  <rect class="key" x="531" y="130" width="140" height="100" rx="8"/>
+  <text x="543" y="154" class="lb" fill="#111827">CAN provider</text>
+  <text x="543" y="175" class="x">CAN signals →</text>
+  <text x="543" y="191" class="x">VSS names</text>
+  <text x="543" y="207" class="x">(DBC + mapping)</text>
+  <rect class="key" x="691" y="130" width="140" height="100" rx="8"/>
+  <text x="703" y="154" class="lb" fill="#111827">Databroker</text>
+  <text x="703" y="175" class="x">latest value of</text>
+  <text x="703" y="191" class="x">each VSS signal;</text>
+  <text x="703" y="207" class="x">subscriptions</text>
+
+  <!-- forwarder -->
+  <rect class="box" x="890" y="110" width="150" height="120" rx="10"/>
+  <text x="906" y="138" class="t">Forwarder</text>
+  <text x="906" y="160" class="s">subscribes to</text>
+  <text x="906" y="180" class="s">the Databroker;</text>
+  <text x="906" y="200" class="s">relays faults</text>
+  <text x="906" y="220" class="x">host process</text>
+
+  <!-- QNX guest -->
+  <rect class="qnx" x="1080" y="96" width="280" height="510" rx="12"/>
+  <text x="1096" y="122" class="t">QNX 8.0 guest</text>
+  <rect class="key" x="1100" y="138" width="240" height="78" rx="8"/>
+  <text x="1114" y="162" class="lb" fill="#111827">vehicle-receiver</text>
+  <text x="1114" y="182" class="x">checks every field; a signal is</text>
+  <text x="1114" y="198" class="x">stale after 300 ms</text>
+  <rect class="box" x="1100" y="262" width="240" height="78" rx="8"/>
+  <text x="1114" y="286" class="lb" fill="#111827">cluster-gauge</text>
+  <text x="1114" y="306" class="x">needles, digits, six telltales;</text>
+  <text x="1114" y="322" class="x">fail-safe when signals are lost</text>
+  <rect class="box" x="1100" y="386" width="240" height="66" rx="8"/>
+  <text x="1114" y="410" class="lb" fill="#111827">QNX Screen</text>
+  <text x="1114" y="430" class="x">composes the guest's display</text>
+  <rect class="box" x="1100" y="500" width="240" height="84" rx="8"/>
+  <text x="1114" y="524" class="lb" fill="#111827">telltale-monitor</text>
+  <text x="1114" y="544" class="x">reads the composed display back</text>
+  <text x="1114" y="560" class="x">and compares it with the gauge's</text>
+  <text x="1114" y="576" class="x">commanded state</text>
+
+  <!-- signal arrows -->
+  <path class="sig" d="M255 160 H298" marker-end="url(#ab)"/>
+  <path class="sig" d="M470 160 H529" marker-end="url(#ab)"/>
+  <path class="sig" d="M671 180 H689" marker-end="url(#ab)"/>
+  <path class="sig" d="M845 160 H888" marker-end="url(#ab)"/>
+  <path class="sig" d="M1040 160 H1098" marker-end="url(#ab)"/>
+  <text x="272" y="150" class="x" fill="#1f5fae">CAN</text>
+  <text x="478" y="150" class="x" fill="#1f5fae">CAN</text>
+  <text x="853" y="150" class="x" fill="#1f5fae">gRPC</text>
+  <text x="1046" y="150" class="x" fill="#1f5fae">UDP</text>
+  <path class="sig" d="M1220 216 V260" marker-end="url(#ab)"/>
+  <text x="1228" y="243" class="x" fill="#1f5fae">shared memory</text>
+  <path class="sig" d="M1340 301 H1356 V542 H1342" marker-end="url(#ab)"/>
+  <text x="1342" y="350" class="x" fill="#1f5fae" transform="rotate(90 1342 350)">commanded state</text>
+  <path class="frm" d="M1220 340 V384" marker-end="url(#ag)"/>
+  <text x="1228" y="367" class="x" fill="#6b7280">draws</text>
+  <path class="frm" d="M1220 452 V498" marker-end="url(#ag)"/>
+  <text x="1228" y="480" class="x" fill="#6b7280">reads back</text>
+
+  <!-- fault path: monitor -> receiver -> forwarder -> vcan0 -> vECU -->
+  <path class="flt" d="M1100 560 H1090 V196 H1098" marker-end="url(#ao)"/>
+  <path class="flt" d="M1100 206 H1066 V268 H965 V232" marker-end="url(#ao)"/>
+  <path class="flt" d="M930 232 V300 H385 V232" marker-end="url(#ao)"/>
+  <path class="flt" d="M330 232 V262 H148 V232" marker-end="url(#ao)"/>
+  <text x="420" y="320" class="x" fill="#c4600f">fault notice: monitor → receiver → forwarder → CAN frame on vcan0 → logged by the ECU</text>
+
+  <!-- what it is checked against -->
+  <rect x="40" y="356" width="1000" height="118" rx="10" fill="#f9fafb" stroke="#e5e7eb"/>
+  <text x="56" y="382" class="t">What the driver sees when signals stop</text>
+  <text x="56" y="406" class="s">A signal not refreshed for 300 ms is not valid. With no valid signal, or no update for 500 ms, the cluster</text>
+  <text x="56" y="426" class="s">shows a defined fail-safe: speed "---", brake warning lit, turn signals dark. The gauge opens no socket:</text>
+  <text x="56" y="446" class="s">network input stops at the receiver, a separate process.</text>
+  <text x="56" y="464" class="x">One command starts and stops everything: runbooks/vcockpit.sh start | stop, with VCOCKPIT_VECU=1.</text>
+
+  <!-- display path -->
+  <rect class="box" x="40" y="520" width="240" height="96" rx="10"/>
+  <text x="56" y="548" class="t">Debian guest</text>
+  <text x="56" y="570" class="s">stands in for the</text>
+  <text x="56" y="590" class="s">infotainment side</text>
+  <rect class="box" x="360" y="640" width="420" height="78" rx="10"/>
+  <text x="376" y="666" class="t">Display bridge, one per guest</text>
+  <text x="376" y="690" class="s">virtual GPU → QEMU D-Bus display → proxy</text>
+  <text x="376" y="707" class="x">frames passed as buffer handles, never copied</text>
+  <rect class="box" x="360" y="756" width="420" height="78" rx="10"/>
+  <text x="376" y="782" class="t">Host compositor</text>
+  <text x="376" y="806" class="s">Weston with the COVESA IVI layer manager:</text>
+  <text x="376" y="823" class="x">fixed zones and stacking order</text>
+  <rect class="key" x="880" y="740" width="480" height="96" rx="10"/>
+  <text x="896" y="768" class="t">One cockpit screen</text>
+  <text x="896" y="792" class="s">Linux zone and QNX cluster zone, side by side;</text>
+  <text x="896" y="812" class="s">keyboard and mouse go to the guest under the pointer</text>
+
+  <path class="frm" d="M160 616 V679 H358" marker-end="url(#ag)"/>
+  <path class="frm" d="M1220 606 V679 H782" marker-end="url(#ag)"/>
+  <path class="frm" d="M570 718 V754" marker-end="url(#ag)"/>
+  <path class="frm" d="M780 795 H878" marker-end="url(#ag)"/>
+
+  <!-- legend -->
+  <line x1="40" y1="862" x2="80" y2="862" class="sig"/><text x="88" y="866" class="x">vehicle signals</text>
+  <line x1="210" y1="862" x2="250" y2="862" class="flt"/><text x="258" y="866" class="x">fault notice</text>
+  <line x1="360" y1="862" x2="400" y2="862" class="frm"/><text x="408" y="866" class="x">display frames</text></svg>

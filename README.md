@@ -80,7 +80,8 @@ Vehicle signals take a separate path into the same QNX guest:
  cluster-gauge ─► telltale-monitor ─ fault word ─► back to the vECU as CAN 0x140
 ```
 
-The gauge itself opens no socket. The
+The gauge itself opens no socket. [Why a virtual ECU](docs/virtual-ecu.md)
+explains what this is for; the
 [architecture page](docs/architecture.md#vehicle-signals-from-a-virtual-ecu)
 gives the signals and the fail-safe rules, and
 [how a CAN frame leaves a virtual ECU](docs/virtual-can.md) follows one
@@ -99,7 +100,7 @@ frame through QEMU.
 | [`qnx/vcockpit-state/`](qnx/vcockpit-state/) | `vcockpit-state`: prints the telltale state the gauge commands, the vehicle signals it reads and the monitor's faults, once or sampled to a file (C, QNX SDP 8.0) |
 | [`qnx/vehicle-receiver/`](qnx/vehicle-receiver/) | `vehicle-receiver`: receives vehicle signals from the host over UDP, checks every field, marks stale signals and publishes them for the gauge; reports the monitor's faults back to the host (C, QNX SDP 8.0) |
 | [`vecu/`](vecu/) | Virtual chassis ECU: a Zephyr program in QEMU that sends vehicle signals on a Linux virtual CAN bus, and `vecu-step`, a host tool that steps them. `forwarder/` carries its signals from the Kuksa Databroker to the QNX guest |
-| [`docs/`](docs/) | [Codelab: QNX 8.0 graphics from QEMU into a Wayland compositor](docs/codelab.md), [architecture](docs/architecture.md), [how a CAN frame leaves a virtual ECU](docs/virtual-can.md), [running the proxy](docs/running-the-proxy.md), [QNX guest setup](docs/qnx-guest.md), [pitfalls and fixes](docs/findings.md), [roadmap](docs/roadmap.md) |
+| [`docs/`](docs/) | [Codelab: QNX 8.0 graphics from QEMU into a Wayland compositor](docs/codelab.md), [architecture](docs/architecture.md), [why a virtual ECU](docs/virtual-ecu.md), [how a CAN frame leaves a virtual ECU](docs/virtual-can.md), [running the proxy](docs/running-the-proxy.md), [QNX guest setup](docs/qnx-guest.md), [pitfalls and fixes](docs/findings.md), [roadmap](docs/roadmap.md) |
 | [`docs/coding-standard.md`](docs/coding-standard.md) | C coding standard for code vcockpit owns, and the `make check` gate that enforces it |
 
 ## Tested setup
